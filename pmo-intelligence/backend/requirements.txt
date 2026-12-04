@@ -10,6 +10,7 @@ python-docx>=1.1
 python-pptx>=0.6.23
 openpyxl>=3.1
 pypdf>=4.0
+pdfplumber>=0.11            # PDF layout: reading order, tables, Arabic text repair
 pypdfium2>=4.0              # renders scanned PDF pages for OCR
 pytesseract>=0.3.10         # OCR bridge; needs the tesseract-ocr binary (+ tesseract-ocr-ara)
 reportlab>=4.0

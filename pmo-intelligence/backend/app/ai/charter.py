@@ -26,9 +26,9 @@ def _field(value, source, tag="extracted", raw=None):
 def _scale(text: str) -> int | None:
     """Map 'High / عالية / 4' to the 1-5 scale; None when the charter gives nothing."""
     n = normalize(text or "")
-    for words, v in ((("very high", "مرتفع جدا", "عاليه جدا", "حرج"), 5), (("high", "مرتفع", "عالي", "عاليه", "كبير"), 4),
+    for words, v in ((("very high", "مرتفع جدا", "عاليه جدا", "حرج"), 5), (("high", "مرتفع", "عالي", "عاليه", "عال", "كبير", "شديد", "major", "significant", "likely"), 4),
                      (("medium", "moderate", "متوسط", "متوسطه"), 3), (("very low", "منخفض جدا"), 1),
-                     (("low", "منخفض", "منخفضه", "ضعيف"), 2)):
+                     (("low", "منخفض", "منخفضه", "ضعيف", "قليل", "بسيط", "minor", "unlikely"), 2)):
         if any(w in n for w in words):
             return v
     digits = [int(ch) for ch in n if ch.isdigit()]
@@ -45,6 +45,12 @@ def _col(header: list[str], names: tuple) -> int | None:
 def analyze(segments: list[Segment], filename: str) -> dict:
     data = facts.extract(segments, filename)
     sc, ls = data["scalars"], data["lists"]
+    for f, vals in facts.infer(segments, filename, set(sc)).items():     # facts stated in sentences
+        sc[f] = vals
+    if not ls.get("objectives"):
+        aims = facts.infer_objectives(segments, filename)
+        if aims:
+            ls["objectives"] = aims
     lang = detect_language(" ".join(s.text for s in segments[:30]))
     profile, conflicts, missing = {}, [], []
 
@@ -73,7 +79,10 @@ def analyze(segments: list[Segment], filename: str) -> dict:
             if mo:
                 profile[f] = _field(round(mo, 1), v["source"], raw=v["value"])
         else:
-            profile[f] = _field(v["value"], v["source"])
+            val = v["value"]
+            if f not in ("description", "business_case", "scope", "out_of_scope", "strategic_objective") and len(val) > 160:
+                continue            # a name or a code is short; a paragraph here means the label was misread
+            profile[f] = _field(val, v["source"])
             names = {normalize(x["value"]) for x in vals}
             if f in ("sponsor", "manager") and len(names) > 1:
                 conflicts.append({"field": f, "severity": "medium",

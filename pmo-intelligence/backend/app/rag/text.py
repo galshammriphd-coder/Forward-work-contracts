@@ -3,13 +3,14 @@ so that "الميزانية", "ميزانية", "budget" and "التكلفة ا�
 from __future__ import annotations
 
 import re
+import unicodedata
 
 _TASHKEEL = re.compile(r"[ؐ-ًؚ-ٰٟۖ-ۭـ]")
 _AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 _TOKEN = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*|[ء-ي]+|\d+(?:[.,]\d+)*")
 
 def normalize(text: str) -> str:
-    t = _TASHKEEL.sub("", text or "").translate(_AR_DIGITS)
+    t = _TASHKEEL.sub("", text or "").translate(_AR_DIGITS).replace("٫", ".").replace("٬", ",")
     t = re.sub("[إأآٱ]", "ا", t)
     t = t.replace("ى", "ي").replace("ة", "ه").replace("ؤ", "و").replace("ئ", "ي")
     return t.lower()
@@ -112,3 +113,75 @@ INJECTION_PATTERNS = [re.compile(p, re.I) for p in [
 
 def looks_like_injection(text: str) -> bool:
     return any(p.search(text or "") for p in INJECTION_PATTERNS)
+
+
+# ------------------------------------------------------------------ reading repair
+# Text taken out of PDFs and old files is often not the text a person typed: Arabic letters come as
+# positional glyphs (ﻣ ﺸ ﺮ), lines come in visual (reversed) order, invisible direction marks are mixed
+# in. Everything read from a file passes through here so the rest of the platform sees real words.
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00ad\u0640]")
+_ARABIC_ANY = re.compile("[\u0600-\u06ff\ufb50-\ufdff\ufe70-\ufefc]")
+_PRESENTATION = re.compile("[\ufb50-\ufdff\ufe70-\ufefc]")
+_SWAP = str.maketrans("()[]{}<>«»", ")(][}{><»«")
+
+try:
+    from bidi import get_display as _bidi
+except ImportError:  # python-bidi < 0.5
+    try:
+        from bidi.algorithm import get_display as _bidi
+    except ImportError:
+        _bidi = None
+_BIDI_MIRRORS = bool(_bidi) and _bidi("(ا", base_dir="R").strip("ا") == ")"
+
+
+def has_arabic(text: str) -> bool:
+    return bool(_ARABIC_ANY.search(text or ""))
+
+
+def clean_text(text: str) -> str:
+    """Positional glyphs -> real letters, drop invisible marks and kashida, tidy spaces. Order is untouched."""
+    t = text or ""
+    if _PRESENTATION.search(t) or "\u00a0" in t or re.search("[\uff00-\uffef\ufb00-\ufb06]", t):
+        t = unicodedata.normalize("NFKC", t)
+    t = _INVISIBLE.sub("", t).replace("\u00a0", " ")
+    t = re.sub(r"[ \t\u2000-\u200a\u3000]+", " ", t)
+    t = re.sub("\\s+([\u064b-\u0652])", r"\1", t)          # a vowel mark never stands alone
+    t = re.sub(r" ?\n ?", "\n", t)
+    t = re.sub(r"\s+([،؛.:؟!,;])(?=\s|$)", r"\1", t)          # no space before punctuation
+    return t.strip()
+
+
+def visual_to_logical(line: str) -> str:
+    """A line as it is drawn on the page (left to right) -> the order it is read in."""
+    if not has_arabic(line):
+        return line
+    if _bidi is None:
+        out = line[::-1]
+        out = re.sub(r"[A-Za-z0-9٠-٩][A-Za-z0-9٠-٩ .,:/%٪٫٬_+\-]*[A-Za-z0-9٠-٩%٪]|[A-Za-z0-9٠-٩]", lambda m: m.group(0)[::-1], out)
+        return out.translate(_SWAP)
+    out = _bidi(line, base_dir="R")
+    return out if _BIDI_MIRRORS else out.translate(_SWAP)
+
+
+_AR_WORD = re.compile("[\u0621-\u064a]{3,}")
+
+
+def looks_reversed(text: str) -> bool:
+    """Arabic stored backwards: far more words END with 'لا' (ال reversed) than START with 'ال'."""
+    words = _AR_WORD.findall(text or "")
+    if len(words) < 8:
+        return False
+    start = sum(w.startswith("ال") for w in words)
+    end = sum(w.endswith("لا") for w in words)
+    return end > max(3, 2 * start)
+
+
+def readability(text: str) -> float:
+    """0..1 share of characters that belong to readable Arabic/Latin text. Low = broken font map or mojibake."""
+    t = re.sub(r"\s+", "", text or "")
+    if not t:
+        return 0.0
+    bad = len(re.findall("[\ufffd\ue000-\uf8ff\u0080-\u009f\u2500-\u25ff]", t)) + 6 * len(re.findall(r"\(cid:\d+\)", t))
+    good = len(re.findall("[A-Za-z0-9\u0621-\u064a\u0660-\u0669.,:;()/%،؛٪-]", t))
+    mojibake = len(re.findall("[ØÙÃÂ][\u0080-\u00ff]", t))
+    return max(0.0, min(1.0, (good - 2 * bad - 2 * mojibake) / len(t)))

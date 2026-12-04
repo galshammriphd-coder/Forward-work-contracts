@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import models as m
-from . import retrieval
+from . import facts, retrieval
 from .text import detect_language, looks_like_injection, sentences, tokens
 
 MIN_EVIDENCE = 0.5
@@ -27,12 +27,21 @@ def units_of(chunk: m.DocumentChunk) -> list[str]:
         lines = [l for l in chunk.text.split("\n") if l.strip()]
         if len(lines) < 2:
             return lines
-        head = [c.strip() for c in lines[0].split("|")]
+        rows = [[c.strip() for c in l.split("|")] for l in lines]
+        # a form (label | value | label | value) has no header row: read it as label-value pairs
+        form = sum(1 for r in rows if facts.is_label(r[0])) >= max(2, len(rows) // 2) or any(ch.isdigit() for ch in " ".join(rows[0]))
+        if form:
+            out = []
+            for cells in rows:
+                cells = [c for c in cells if c]
+                pairs = [f"{cells[k]}: {cells[k + 1]}" for k in range(0, len(cells) - 1, 2)] if len(cells) % 2 == 0 else []
+                out.append("؛ ".join(pairs) if pairs else " — ".join(cells))
+            return out
+        head = rows[0]
         out = []
-        for ln in lines[1:]:
-            cells = [c.strip() for c in ln.split("|")]
+        for cells in rows[1:]:
             if len(cells) == len(head) and len(head) > 2:
-                out.append("؛ ".join(f"{h}: {c}" for h, c in zip(head, cells) if c))
+                out.append("؛ ".join(f"{h}: {c}" for h, c in zip(head, cells) if c and facts.normalize(h).strip(" .") not in facts._SERIAL))
             else:
                 out.append(" — ".join(c for c in cells if c))
         return out

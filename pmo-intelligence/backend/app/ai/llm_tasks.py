@@ -55,9 +55,19 @@ def numbers_grounded(answer: str, evidence: str) -> bool:
 
 
 # ------------------------------------------------------------------ charter
-CHARTER_SYSTEM = """You analyse a project charter for a PMO. Extract only what the document states.
-For every value give "quote": a short span copied character-for-character from the document that proves it.
+CHARTER_SYSTEM = """You analyse a project charter for a PMO. The charter is in Arabic, English or both.
+Read it the way an experienced project manager would: understand what each passage MEANS, not only its labels.
+Facts are often stated in running sentences ("برعاية ...", "managed by ...", "بميزانية قدرها ...", "from March to December")
+or under headings worded differently from the schema - recognise them and map them to the right field.
+The text was extracted from a file, so a table row arrives as cells separated by " | " and a line may be broken; read through that.
+"value" must be clean, complete, meaningful wording in the document's own language: a person's name without a job description
+glued to it, a project name without the word "charter", one clear statement per list item. Never output a fragment, a table
+header, a page footer or text you cannot make sense of - leave that item out instead.
+Extract only what the document states or directly implies. For every value give "quote": a short span copied
+character-for-character from the document that proves it (for an implied value, the sentence it follows from).
 If the document does not state something, use null (or an empty list) - never guess.
+Dates: resolve to YYYY-MM-DD (Gregorian). Amounts: a plain number in the charter's currency ("3.2 مليون" -> 3200000).
+Probability and impact: map words such as منخفض/متوسط/عالٍ or low/medium/high to 2/3/4 (very low 1, very high 5).
 Schema:
 {"fields":{"name":{"value":"","quote":""},"sponsor":..,"manager":..,"business_owner":..,"department":..,"priority":..,
  "strategic_objective":..,"budget":{"value":<number>,"quote":""},"start_date":{"value":"YYYY-MM-DD","quote":""},"end_date":..,
