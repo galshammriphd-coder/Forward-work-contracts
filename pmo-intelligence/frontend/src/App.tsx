@@ -1,6 +1,6 @@
 import { ComponentType, lazy, ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { Bell, BookOpenCheck, Bot, Briefcase, CalendarRange, CircleDollarSign, FileStack, FileUp, FolderKanban, Gauge, Languages, Layers, ListTree, LogOut, Menu, Plus, MessagesSquare, Moon, Scale, Search, Settings, ShieldAlert, Sun, Target, Users, Workflow, FileBarChart } from "lucide-react";
+import { Bell, BookOpenCheck, Bot, Briefcase, CalendarRange, CircleDollarSign, FileStack, FileUp, FolderKanban, Gauge, Languages, Layers, ListTree, LogOut, Menu, Plus, MessagesSquare, Moon, Orbit, Scale, Search, Settings, ShieldAlert, Sun, Target, Users, Workflow, FileBarChart } from "lucide-react";
 import { api, hasToken, setToken, store, useApp, useLoad } from "./lib/core";
 import { Loading } from "./lib/ui";
 
@@ -10,7 +10,7 @@ const load = {
   dashboard: () => import("./pages/Dashboard"), portfolio: () => import("./pages/Portfolio"), center: () => import("./pages/ProjectCenter"),
   initiation: () => import("./pages/Initiation"), schedule: () => import("./pages/Schedule"), risks: () => import("./pages/Risks"),
   finance: () => import("./pages/Finance"), people: () => import("./pages/People"), knowledge: () => import("./pages/Knowledge"),
-  govern: () => import("./pages/Govern"), reports: () => import("./pages/Reports"), misc: () => import("./pages/Misc"),
+  govern: () => import("./pages/Govern"), reports: () => import("./pages/Reports"), misc: () => import("./pages/Misc"), tenders: () => import("./pages/Tenders"),
 };
 const pick = <K extends keyof typeof load>(k: K, name: string) => lazy<ComponentType<any>>(() => (load[k]() as Promise<any>).then(m => ({ default: m[name] })));
 const Dashboard = pick("dashboard", "default"), Strategy = pick("portfolio", "Strategy"), Portfolios = pick("portfolio", "Portfolios"), Projects = pick("portfolio", "Projects");
@@ -18,10 +18,11 @@ const ProjectCenter = pick("center", "default"), Initiation = pick("initiation",
 const Risks = pick("risks", "default"), Finance = pick("finance", "default"), Resources = pick("people", "Resources"), Chat = pick("knowledge", "Chat"), Documents = pick("knowledge", "Documents");
 const Governance = pick("govern", "Governance"), Automation = pick("govern", "Automation"), Reports = pick("reports", "default");
 const Admin = pick("misc", "Admin"), Copilot = pick("misc", "Copilot"), Lessons = pick("misc", "Lessons");
-const WARM: Record<string, keyof typeof load> = { "/": "dashboard", "/strategy": "portfolio", "/portfolios": "portfolio", "/programs": "portfolio", "/projects": "portfolio", "/initiation": "initiation",
+const Tenders = pick("tenders", "default"), TenderDetail = pick("tenders", "TenderDetail");
+const WARM: Record<string, keyof typeof load> = { "/": "dashboard", "/tenders": "tenders", "/strategy": "portfolio", "/portfolios": "portfolio", "/programs": "portfolio", "/projects": "portfolio", "/initiation": "initiation",
   "/planning": "schedule", "/scheduling": "schedule", "/risks": "risks", "/financial": "finance", "/resources": "people", "/documents": "knowledge", "/knowledge": "knowledge",
   "/governance": "govern", "/automation": "govern", "/reports": "reports", "/copilot": "misc", "/lessons": "misc", "/admin": "misc" };
-const MOD: Record<string, string> = { "/": "dashboard", "/strategy": "strategy", "/portfolios": "portfolios", "/programs": "programs", "/projects": "projects", "/initiation": "initiation",
+const MOD: Record<string, string> = { "/": "dashboard", "/tenders": "tenders", "/strategy": "strategy", "/portfolios": "portfolios", "/programs": "programs", "/projects": "projects", "/initiation": "initiation",
   "/planning": "planning", "/scheduling": "scheduling", "/risks": "risks", "/financial": "financial", "/resources": "resources", "/documents": "documents", "/knowledge": "knowledge",
   "/governance": "governance", "/automation": "automation", "/reports": "reports", "/copilot": "copilot", "/lessons": "lessons", "/admin": "admin" };
 const warm = (to: string) => { const k = WARM[to]; if (k) load[k]().catch(() => {}); };
@@ -119,6 +120,7 @@ export default function App() {
   const loc = useLocation();
   useEffect(() => { if (hasToken()) api.get("/auth/me").then(setUser).catch(() => {}).finally(() => setBoot(false)); const out = () => setUser(null); window.addEventListener("pmo-logout", out); return () => window.removeEventListener("pmo-logout", out); }, []);  // eslint-disable-line
   useEffect(() => { setOpen(false); window.scrollTo(0, 0); }, [loc.pathname]);
+  useEffect(() => { if (!user && !boot && loc.pathname !== "/") go("/", { replace: true }); }, [user, boot]);  // eslint-disable-line
   if (boot) return <Loading />;
   if (!user) return <Login />;
   const seg = "/" + (loc.pathname.split("/")[1] || "");
@@ -129,7 +131,7 @@ export default function App() {
   }
   const P = (title: [string, string], sub: [string, string], render: (pid: number) => ReactNode) => <Picker title={title} sub={sub}>{pid => render(pid!)}</Picker>;
   const nav: [string, [string, string], [string, string, string, any, boolean?][]][] = [
-    ["overview", ["الصورة العامة", "Overview"], [["/", "لوحة القيادة التنفيذية", "Executive Dashboard", Gauge], ["/strategy", "المواءمة الاستراتيجية", "Strategic Alignment", Target, can("portfolio.read")], ["/portfolios", "إدارة المحافظ", "Portfolio Management", Briefcase, can("portfolio.read")],
+    ["overview", ["الصورة العامة", "Overview"], [["/", "لوحة القيادة التنفيذية", "Executive Dashboard", Gauge], ["/tenders", "تحليل العروض", "Bid Analysis", Orbit, can("tender.read")], ["/strategy", "المواءمة الاستراتيجية", "Strategic Alignment", Target, can("portfolio.read")], ["/portfolios", "إدارة المحافظ", "Portfolio Management", Briefcase, can("portfolio.read")],
       ["/programs", "إدارة البرامج", "Program Management", Layers, can("portfolio.read")], ["/projects", "إدارة المشاريع", "Project Management", FolderKanban]]],
     ["project", ["دورة المشروع", "Project lifecycle"], [["/initiation", "إنشاء المشروع", "Project Initiation", FileUp, can("initiation.use")], ["/planning", "تخطيط المشروع", "Project Planning", ListTree], ["/scheduling", "الجدولة الزمنية", "Project Scheduling", CalendarRange],
       ["/risks", "إدارة المخاطر", "Risk Management", ShieldAlert], ["/financial", "الإدارة المالية", "Financial Management", CircleDollarSign, can("finance.read")], ["/resources", "إدارة الموارد", "Resource Management", Users],
@@ -155,7 +157,7 @@ export default function App() {
         <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}><div style={{ textAlign: "end", lineHeight: 1.3 }} className="small who"><div className="strong">{N(user)}</div><div className="muted">{N(user, "role_name")}</div></div>
           <button className="btn ghost icon" onClick={() => { setToken(""); setUser(null); }} aria-label={T("تسجيل الخروج", "Sign out")}><LogOut className="flip" /></button></div></header>
       <main id="content"><Suspense fallback={<Loading />}><Routes>
-        <Route path="/" element={<Dashboard />} /><Route path="/strategy" element={<Strategy />} /><Route path="/portfolios" element={<Portfolios kind="portfolios" key="pf" />} /><Route path="/programs" element={<Portfolios kind="programs" key="pg" />} />
+        <Route path="/" element={<Dashboard />} /><Route path="/tenders" element={<Tenders />} /><Route path="/tenders/:id" element={<TenderDetail />} /><Route path="/strategy" element={<Strategy />} /><Route path="/portfolios" element={<Portfolios kind="portfolios" key="pf" />} /><Route path="/programs" element={<Portfolios kind="programs" key="pg" />} />
         <Route path="/projects" element={<Projects />} /><Route path="/projects/:id" element={<ProjectCenter />} /><Route path="/projects/:id/:tab" element={<ProjectCenter />} />
         <Route path="/initiation" element={<Initiation />} /><Route path="/initiation/:sid" element={<Initiation />} />
         <Route path="/planning" element={P(["تخطيط المشروع", "Project planning"], ["هيكل تقسيم العمل والأنشطة والمخرجات لمشروع واحد.", "The work breakdown, activities and deliverables of one project."], pid => <Planning pid={pid} />)} />

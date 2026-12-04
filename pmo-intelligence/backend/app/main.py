@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import api, api_crud, config, models, seed
+from . import api, api_crud, api_tenders, seed_tenders, config, models, seed
 from .db import Base, SessionLocal, engine
 from .services import automation, core
 
@@ -38,6 +38,7 @@ def init_db():
         db.commit()
         if config.SEED_DEMO:
             seed.seed_demo(db)
+            seed_tenders.seed(db)
 
 
 def _ticker(stop: threading.Event):
@@ -70,6 +71,7 @@ app = FastAPI(title="AI-Powered PMO Platform", version="1.0.0", lifespan=lifespa
               telemetry={"tracing": False, "metrics": False, "logs": False})
 app.include_router(api.router)
 app.include_router(api_crud.router)
+app.include_router(api_tenders.router)
 
 
 @app.middleware("http")

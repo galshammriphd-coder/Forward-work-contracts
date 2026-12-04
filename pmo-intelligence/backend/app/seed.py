@@ -19,12 +19,30 @@ DEMO_PASSWORD = "Pmo@2026!"
 def seed_reference(db: Session):
     """Idempotent: roles, permissions, alert rules, workflows, automation rules."""
     perms = {p.key: p for p in db.scalars(select(m.Permission))}
+    fresh = bool(perms) and [k for k in security.PERMISSIONS if k not in perms]   # capabilities added by an upgrade
     for k, desc in security.PERMISSIONS.items():
         if k not in perms:
             perms[k] = m.Permission(key=k, description=desc)
             db.add(perms[k])
     db.flush()
     roles = {r.key: r for r in db.scalars(select(m.Role))}
+    # an upgrade that brings a new capability or screen gives it to the account types that have it by default;
+    # everything an administrator already chose stays as it is
+    for k in fresh or []:
+        for rk, spec in security.ROLES.items():
+            if rk in roles and k in spec[4] and perms[k] not in roles[rk].permissions:
+                roles[rk].permissions.append(perms[k])
+    known = db.get(m.Setting, "_modules_known")
+    if known is None:
+        db.add(m.Setting(key="_modules_known", value=list(security.MODULES)))
+        new_mods = ["tenders"] if roles else []           # databases from before this marker existed
+    else:
+        new_mods = [x for x in security.MODULES if x not in (known.value or [])]
+        known.value = list(security.MODULES)
+    for mod in new_mods:
+        for rk, r in roles.items():
+            if isinstance(r.modules, list) and mod in security.DEFAULT_MODULES.get(rk, []) and mod not in r.modules:
+                r.modules = [*r.modules, mod]
     for k, (ar, en, allp, clr, ps) in security.ROLES.items():
         if k not in roles:
             roles[k] = m.Role(key=k, name_ar=ar, name_en=en, all_projects=allp, clearance=clr, permissions=[perms[p] for p in ps],

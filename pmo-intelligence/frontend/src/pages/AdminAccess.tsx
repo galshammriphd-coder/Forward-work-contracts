@@ -4,7 +4,7 @@ import { api, useApp, useLoad } from "../lib/core";
 import { Async, Confirm, L2 } from "../lib/ui";
 
 export const MODULE_NAMES: Record<string, L2> = {
-  dashboard: ["لوحة القيادة التنفيذية", "Executive Dashboard"], strategy: ["المواءمة الاستراتيجية", "Strategic Alignment"], portfolios: ["إدارة المحافظ", "Portfolio Management"],
+  dashboard: ["لوحة القيادة التنفيذية", "Executive Dashboard"], tenders: ["تحليل العروض", "Bid Analysis"], strategy: ["المواءمة الاستراتيجية", "Strategic Alignment"], portfolios: ["إدارة المحافظ", "Portfolio Management"],
   programs: ["إدارة البرامج", "Program Management"], projects: ["إدارة المشاريع", "Project Management"], initiation: ["إنشاء المشروع من الميثاق", "Project Initiation"],
   planning: ["تخطيط المشروع", "Project Planning"], scheduling: ["الجدولة الزمنية", "Project Scheduling"], risks: ["إدارة المخاطر", "Risk Management"],
   financial: ["الإدارة المالية", "Financial Management"], resources: ["إدارة الموارد", "Resource Management"], documents: ["وثائق المشروع", "Project Documents"],
@@ -12,19 +12,21 @@ export const MODULE_NAMES: Record<string, L2> = {
   reports: ["التقارير والتحليلات", "Reports & Analytics"], copilot: ["المساعد الذكي", "AI PMO Copilot"], lessons: ["الدروس المستفادة", "Lessons Learned"],
   admin: ["الإدارة والإعدادات (تتضمن أمان الحساب)", "Administration & Settings (includes account security)"],
 };
-const MODULE_GROUPS: [L2, string[]][] = [[["الصورة العامة", "Overview"], ["dashboard", "strategy", "portfolios", "programs", "projects"]],
+const MODULE_GROUPS: [L2, string[]][] = [[["الصورة العامة", "Overview"], ["dashboard", "tenders", "strategy", "portfolios", "programs", "projects"]],
   [["دورة المشروع", "Project lifecycle"], ["initiation", "planning", "scheduling", "risks", "financial", "resources", "documents", "knowledge"]],
   [["مكتب إدارة المشاريع", "The PMO"], ["governance", "automation", "reports", "copilot", "lessons", "admin"]]];
 // capability -> label, grouped the way an administrator thinks about them
 const PERM_GROUPS: [L2, [string, L2][]][] = [
   [["الاطلاع", "Viewing"], [["project.read", ["عرض المشاريع ضمن النطاق", "View projects in scope"]], ["portfolio.read", ["عرض المحافظ والبرامج والاستراتيجية", "View portfolios, programmes and strategy"]],
-    ["finance.read", ["عرض الميزانيات والتكاليف", "View budgets and costs"]], ["docs.read", ["قراءة وثائق المشروع", "Read project documents"]], ["audit.read", ["قراءة سجل التدقيق", "Read the audit trail"]]]],
+    ["finance.read", ["عرض الميزانيات والتكاليف", "View budgets and costs"]], ["docs.read", ["قراءة وثائق المشروع", "Read project documents"]], ["audit.read", ["قراءة سجل التدقيق", "Read the audit trail"]],
+    ["tender.read", ["عرض مؤشرات تحليل العروض", "View bid-analysis indicators"]]]],
   [["إدارة المشروع", "Managing projects"], [["project.write", ["إنشاء المشاريع وتعديل بياناتها", "Create and edit projects"]], ["schedule.write", ["تعديل الأنشطة والجدول وخط الأساس", "Edit activities, schedule and baseline"]],
     ["risk.write", ["تعديل المخاطر وخطط المعالجة", "Edit risks and responses"]], ["finance.write", ["تعديل الميزانيات والمصروفات", "Edit budgets and costs"]], ["resource.write", ["إدارة الموارد والتخصيص", "Manage resources and assignments"]],
     ["docs.write", ["رفع الوثائق وإدارتها", "Upload and manage documents"]], ["benefit.write", ["إدارة المنافع والدروس", "Manage benefits and lessons"]], ["portfolio.write", ["إدارة المحافظ والبرامج", "Manage portfolios and programmes"]]]],
   [["الذكاء الاصطناعي", "AI"], [["initiation.use", ["إنشاء مشروع من ميثاق بالذكاء الاصطناعي", "Create a project from a charter with AI"]], ["chat.use", ["المحادثة مع وثائق المشروع", "Chat with project documents"]], ["copilot.use", ["استخدام المساعد الذكي", "Use the PMO Copilot"]]]],
   [["الحوكمة والتقارير", "Governance and reporting"], [["approve", ["اتخاذ قرارات الاعتماد", "Decide approvals"]], ["governance.write", ["إدارة السياسات ومسارات الاعتماد", "Manage policies and workflows"]],
     ["automation.write", ["إدارة قواعد الأتمتة والإنذار", "Manage automation and alert rules"]], ["report.read", ["إنشاء التقارير وتصديرها", "Build and export reports"]]]],
+  [["المنافسات", "Competitions"], [["tender.manage", ["إدارة المنافسات والعروض وتقييمها", "Manage competitions, bids and their evaluation"]]]],
   [["إدارة النظام", "System administration"], [["admin.users", ["إدارة المستخدمين وأنواع الحسابات", "Manage users and account types"]], ["admin.settings", ["تغيير إعدادات المنصة وربط النماذج", "Change platform settings and model connection"]]]],
 ];
 const CLEARANCE: L2[] = [["عام فقط", "Public only"], ["عام وداخلي", "Public and internal"], ["حتى السري", "Up to confidential"], ["حتى المقيّد", "Up to restricted"]];

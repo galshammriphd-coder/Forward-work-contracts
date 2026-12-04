@@ -252,7 +252,7 @@ def test_account_types_screens_and_limits(client, auth, pid):
     admin = auth("admin")
     data = client.get("/api/admin/roles", headers=admin).json()
     roles = {r["key"]: r for r in data["roles"]}
-    assert list(roles) == ["super_admin", "pmo_director", "project_manager", "team_member", "executive"] and len(data["modules"]) == 19
+    assert list(roles) == ["super_admin", "pmo_director", "project_manager", "team_member", "executive"] and len(data["modules"]) == 20
     assert roles["executive"]["users"] == 1 and "copilot" in roles["executive"]["modules"] and "copilot" not in roles["team_member"]["modules"]
     ex = auth("executive")
     assert "copilot" in client.get("/api/auth/me", headers=ex).json()["modules"]

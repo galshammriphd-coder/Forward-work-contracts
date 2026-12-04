@@ -672,3 +672,52 @@ class LLMCache(Base):
     __tablename__ = "llm_cache"
     key = Column(String(64), primary_key=True)
     purpose = Column(String(40)); response = Column(Text); created_at = Column(DateTime, default=now)
+
+
+# ---------------------------------------------------------------- tender (bid) analysis
+class Tender(Base):
+    """A competition: its booklet (RFP), evaluation criteria and the bids received."""
+    __tablename__ = "tenders"
+    id = Column(Integer, primary_key=True)
+    reference = Column(String(60), index=True); title = Column(String(300), nullable=False)
+    entity = Column(String(200)); description = Column(Text)
+    status = Column(String(20), default="draft")            # draft | criteria | bids | analysed | awarded
+    estimate = Column(Float); closing_date = Column(Date); pass_mark = Column(Float, default=60)   # minimum technical %
+    rfp_filename = Column(String(300)); rfp_path = Column(String(500)); rfp_chunks = Column(JSON)
+    criteria_by = Column(String(20))                        # llm | rules | template | user
+    engine = Column(String(20)); analysed_at = Column(DateTime); note = Column(Text)
+    created_by = OptFK("users.id"); created_at = Column(DateTime, default=now)
+    criteria = relationship("TenderCriterion", cascade="all, delete-orphan", order_by="TenderCriterion.position")
+    bids = relationship("TenderBid", cascade="all, delete-orphan", order_by="TenderBid.id")
+
+
+class TenderCriterion(Base):
+    __tablename__ = "tender_criteria"
+    id = Column(Integer, primary_key=True)
+    tender_id = FK("tenders.id", index=True); position = Column(Integer, default=0)
+    name = Column(String(300), nullable=False); description = Column(Text)
+    weight = Column(Float, default=0); kind = Column(String(20), default="technical")    # technical | financial
+    source = Column(JSON)                                   # where in the booklet it was read from
+
+
+class TenderBid(Base):
+    __tablename__ = "tender_bids"
+    id = Column(Integer, primary_key=True)
+    tender_id = FK("tenders.id", index=True); bidder = Column(String(300), nullable=False)
+    price = Column(Float); price_source = Column(String(20))                              # document | user
+    filename = Column(String(300)); path = Column(String(500)); size = Column(Integer); chunks = Column(JSON)
+    total = Column(Float); technical = Column(Float); rank = Column(Integer); qualified = Column(Boolean)
+    summary = Column(Text); strengths = Column(JSON); weaknesses = Column(JSON); by = Column(String(20))
+    created_at = Column(DateTime, default=now)
+    scores = relationship("TenderScore", cascade="all, delete-orphan", passive_deletes=True)
+
+
+class TenderScore(Base):
+    """One bid against one criterion: the score out of 100, why, and the passages that support it."""
+    __tablename__ = "tender_scores"
+    id = Column(Integer, primary_key=True)
+    bid_id = FK("tender_bids.id", index=True); criterion_id = FK("tender_criteria.id", index=True)
+    score = Column(Float, default=0); weighted = Column(Float, default=0)
+    rationale = Column(Text); strengths = Column(JSON); gaps = Column(JSON); evidence = Column(JSON)
+    by = Column(String(20)); model_score = Column(Float); note = Column(Text)             # by: llm | rules | engine | user
+    __table_args__ = (UniqueConstraint("bid_id", "criterion_id"),)

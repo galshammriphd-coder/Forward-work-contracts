@@ -31,6 +31,7 @@ PERMISSIONS = {
     "automation.write": "Manage automation and alert rules", "report.read": "Build and export reports",
     "benefit.write": "Manage benefits and lessons", "admin.users": "Manage users and roles",
     "admin.settings": "Change platform settings", "audit.read": "Read the audit trail",
+    "tender.read": "View bid-analysis indicators", "tender.manage": "Manage competitions, bids and their evaluation",
 }
 _ALL = set(PERMISSIONS)
 _VIEW = {"portfolio.read", "project.read", "finance.read", "docs.read", "report.read", "copilot.use", "chat.use"}
@@ -38,9 +39,9 @@ _VIEW = {"portfolio.read", "project.read", "finance.read", "docs.read", "report.
 ROLES = {
     "super_admin": ("مدير النظام", "System Administrator", True, 3, _ALL),
     "pmo_director": ("مدير مكتب إدارة المشاريع", "PMO Director", True, 3, _ALL - {"admin.users", "admin.settings"}),
-    "project_manager": ("مدير المشروع", "Project Manager", False, 2, _VIEW | {"project.write", "schedule.write", "risk.write", "finance.write", "resource.write", "docs.write", "benefit.write", "initiation.use"}),
+    "project_manager": ("مدير المشروع", "Project Manager", False, 2, _VIEW - {"tender.read"} | {"project.write", "schedule.write", "risk.write", "finance.write", "resource.write", "docs.write", "benefit.write", "initiation.use"}),
     "team_member": ("عضو فريق عمل", "Team Member", False, 1, {"project.read", "docs.read", "chat.use", "docs.write"}),
-    "executive": ("مسؤول تنفيذي", "Executive", True, 2, _VIEW | {"approve"}),
+    "executive": ("مسؤول تنفيذي", "Executive", True, 2, _VIEW | {"approve", "tender.read"}),
 }
 # roles of earlier versions -> the account type that replaces them
 LEGACY_ROLES = {"portfolio_manager": "pmo_director", "program_manager": "project_manager", "project_coordinator": "team_member",
@@ -48,18 +49,18 @@ LEGACY_ROLES = {"portfolio_manager": "pmo_director", "program_manager": "project
                 "executive_viewer": "executive", "auditor": "executive"}
 
 # Screens of the platform. The system administrator decides which of them each account type sees.
-MODULES = ["dashboard", "strategy", "portfolios", "programs", "projects", "initiation", "planning", "scheduling", "risks", "financial",
+MODULES = ["dashboard", "tenders", "strategy", "portfolios", "programs", "projects", "initiation", "planning", "scheduling", "risks", "financial",
            "resources", "documents", "knowledge", "governance", "automation", "reports", "copilot", "lessons", "admin"]
 DEFAULT_MODULES = {
     "super_admin": MODULES,
     "pmo_director": MODULES,
     "project_manager": ["dashboard", "projects", "initiation", "planning", "scheduling", "risks", "financial", "resources", "documents", "knowledge", "governance", "reports", "copilot", "lessons", "admin"],
     "team_member": ["dashboard", "projects", "planning", "scheduling", "risks", "resources", "documents", "knowledge", "lessons", "admin"],
-    "executive": ["dashboard", "strategy", "portfolios", "programs", "projects", "risks", "financial", "documents", "knowledge", "governance", "reports", "copilot", "lessons", "admin"],
+    "executive": ["dashboard", "tenders", "strategy", "portfolios", "programs", "projects", "risks", "financial", "documents", "knowledge", "governance", "reports", "copilot", "lessons", "admin"],
 }
 # A hidden screen is also closed on the server: its endpoints answer 403, not just the menu entry.
 MODULE_ROUTES = [(re.compile(p), mod) for p, mod in [
-    (r"^/api/strategy", "strategy"), (r"^/api/copilot", "copilot"), (r"^/api/reports/export", "reports"), (r"^/api/initiation", "initiation"),
+    (r"^/api/tenders", "tenders"), (r"^/api/strategy", "strategy"), (r"^/api/copilot", "copilot"), (r"^/api/reports/export", "reports"), (r"^/api/initiation", "initiation"),
     (r"^/api/projects/\d+/finance$", "financial"), (r"^/api/projects/\d+/(documents|conflicts|knowledge)", "documents"),
     (r"^/api/documents", "documents"), (r"^/api/projects/\d+/conversations", "knowledge"),
     (r"^/api/automation/rules", "automation"), (r"^/api/audit", "governance"), (r"^/api/admin", "admin")]]
