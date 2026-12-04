@@ -162,10 +162,10 @@ def test_document_level_permissions(client, auth, pid, chat):
         assert client.get(f"/api/documents/{cid}/{path}", headers=auth("member")).status_code == 404
     # role-specific access list overrides clearance
     h = auth("pm1")
-    up = client.post(f"/api/projects/{pid('DX-02')}/documents", headers=h, data={"access_roles": "financial_controller", "name": "مذكرة مالية"},
+    up = client.post(f"/api/projects/{pid('DX-02')}/documents", headers=h, data={"access_roles": "executive", "name": "مذكرة مالية"},
                      files={"file": ("memo.txt", "مخصص الطوارئ المعتمد: 275,000 ريال".encode(), "text/plain")}).json()
-    assert "275,000" in chat("ما مخصص الطوارئ المعتمد؟", who="finance")["content"]
-    assert "275,000" not in chat("ما مخصص الطوارئ المعتمد؟", who="coordinator")["content"]
+    assert "275,000" in chat("ما مخصص الطوارئ المعتمد؟", who="executive")["content"]
+    assert "275,000" not in chat("ما مخصص الطوارئ المعتمد؟", who="member2")["content"]
     client.delete(f"/api/documents/{up['id']}", headers=h)
 
 
@@ -252,7 +252,7 @@ def test_knowledge_tasks(client, auth, pid, chat):
 def test_search_and_chat_are_audited(client, auth, pid, chat):
     chat("ما القيود؟")
     client.get(f"/api/projects/{pid('DX-02')}/knowledge/search?q=الميزانية", headers=auth("pm1"))
-    log = client.get(f"/api/audit?project_id={pid('DX-02')}&limit=400", headers=auth("auditor")).json()
+    log = client.get(f"/api/audit?project_id={pid('DX-02')}&limit=400", headers=auth("director")).json()
     actions = {a["action"] for a in log}
     assert {"chat.ask", "knowledge.search", "document.upload", "document.view"} <= actions
     ask = next(a for a in log if a["action"] == "chat.ask")

@@ -178,5 +178,15 @@ def ask(db: Session, user: m.User, question: str) -> dict:
         ranked = sorted(live, key=_priority_score, reverse=True)[:3]
         blocks.append({"kind": "analysis", "text": H("الأولى بالمتابعة: ", "Watch first: ") + "، ".join(_name(c, ar) for c in ranked) + ".\n" +
                        "\n".join(f"• {_name(c, ar)}: {(_recs(c, ar) or [H('راقب فقط.', 'Monitor only.')])[0]}" for c in ranked)})
+    from ..ai import llm, llm_tasks
+    if llm.is_on(db):   # the model reads the computed tables and writes the management note; rule-based notes stay as fallback
+        tables = [{"title": b["text"], **b["table"]} for b in blocks if b.get("table")]
+        if tables:
+            try:
+                note = llm_tasks.analyst_note(db, question, tables, lang, user.id)
+            except llm.LLMError:
+                note = None
+            if note:
+                blocks = [b for b in blocks if b["kind"] != "analysis"] + [{"kind": "analysis", "text": note, "by": "llm"}]
     security.audit(db, user, "copilot.ask", "copilot", None, None, {"question": question[:300], "projects_in_scope": len(projects)})
     return {"lang": lang, "blocks": blocks, "citations": citations, "scope_projects": len(projects)}

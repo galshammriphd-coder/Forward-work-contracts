@@ -52,7 +52,7 @@ type Lang = "ar" | "en";
 interface Ctx {
   lang: Lang; setLang: (l: Lang) => void; theme: string; setTheme: (t: string) => void;
   T: (ar: string, en: string) => string; N: (o: any, base?: string) => string;
-  user: any; setUser: (u: any) => void; can: (p: string) => boolean; meta: any; reloadMeta: () => void;
+  user: any; setUser: (u: any) => void; can: (p: string) => boolean; mod: (k: string) => boolean; meta: any; reloadMeta: () => void;
   num: (v: any, d?: number) => string; money: (v: any) => string; pct: (v: any, d?: number) => string; date: (v: any) => string;
   toast: (msg: string, kind?: "ok" | "error") => void; fail: (e: any) => void;
 }
@@ -90,6 +90,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       lang, setLang: setLangS, theme, setTheme: setThemeS, T, user, setUser, meta, reloadMeta, num, money, toast,
       N: (o: any, base = "name") => (o ? (lang === "ar" ? o[`${base}_ar`] || o[`${base}_en`] : o[`${base}_en`] || o[`${base}_ar`]) || o[base] || "" : ""),
       can: (p: string) => !!user?.permissions?.includes(p),
+      mod: (k: string) => user?.role_key === "super_admin" || !!user?.modules?.includes(k),
       pct: (v: any, d = 0) => (v === null || v === undefined || isNaN(+v) ? "—" : `${num(v, d)}%`),
       date: (v: any) => { if (!v) return "—"; const dt = new Date(String(v).length <= 10 ? `${v}T00:00:00` : v); return isNaN(+dt) ? String(v) : new Intl.DateTimeFormat(loc, { day: "numeric", month: "short", year: "numeric" }).format(dt); },
       fail: (e: any) => {

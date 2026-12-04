@@ -47,13 +47,13 @@ export function LessonsRegister({ pid }: { pid?: number }) {
 }
 
 function Overview({ p, reload }: { p: any; reload: () => void }) {
-  const { T, N, num, money, pct, date, can, meta, fail, toast } = useApp();
+  const { T, N, num, money, pct, date, can, mod, meta, fail, toast } = useApp();
   const m = p.metrics, e = m.evm;
   const [member, setMember] = useState("");
   const write = can("project.write");
   const gate = (ph: any) => api.post(`/phases/${ph.id}/gate`).then(() => { toast(T("أُرسل طلب اعتماد البوابة", "Gate approval requested")); reload(); }).catch(fail);
   const hm = useLoad<any>(`/risks/heatmap?project_id=${p.id}`);
-  const fin = useLoad<any>(can("finance.read") ? `/projects/${p.id}/finance` : null);
+  const fin = useLoad<any>(can("finance.read") && mod("financial") ? `/projects/${p.id}/finance` : null);
   const nav = useNavigate();
   const t0 = p.start_date ? +new Date(p.start_date) : 0, t1 = m.forecast_finish ? Math.max(+new Date(m.forecast_finish), +new Date(p.end_date || m.forecast_finish)) : 0;
   const pos = (d: string) => (t1 > t0 ? Math.max(0, Math.min(100, ((+new Date(d) - t0) / (t1 - t0)) * 100)) : 0);
@@ -156,16 +156,18 @@ function Governance({ p, reload }: { p: any; reload: () => void }) {
 export default function ProjectCenter() {
   const { id, tab = "overview" } = useParams();
   const pid = +id!;
-  const { T, N, can, meta, date, user } = useApp();
+  const { T, N, can, mod, meta, date, user } = useApp();
   const nav = useNavigate();
   const q = useLoad<any>(`/projects/${pid}`, [tab === "overview" || tab === "governance" ? tab : ""]);
   const lists = useLists();
   const [edit, setEdit] = useState(false);
   const [del, setDel] = useState(false);
-  const tabs: [string, string][] = [["overview", T("نظرة عامة", "Overview")], ["charter", T("الميثاق", "Charter")], ["planning", T("التخطيط و WBS", "Planning & WBS")], ["gantt", T("الجدول الزمني", "Schedule")], ["risks", T("المخاطر", "Risks")],
-    ...(can("finance.read") ? [["finance", T("المالية", "Finance")] as [string, string]] : []), ["resources", T("الموارد", "Resources")], ["stakeholders", T("أصحاب المصلحة و RACI", "Stakeholders & RACI")],
-    ...(can("docs.read") ? [["documents", T("الوثائق", "Documents")] as [string, string]] : []), ...(can("chat.use") ? [["chat", T("المحادثة الذكية", "Knowledge chat")] as [string, string]] : []),
-    ["governance", T("الاعتمادات والتغييرات", "Approvals & changes")], ["value", T("المؤشرات والمنافع", "KPIs & benefits")], ...(can("report.read") ? [["reports", T("التقارير", "Reports")] as [string, string]] : []), ...(can("project.write") ? [["log", T("سجل الإنجاز", "Activity log")] as [string, string]] : [])];
+  const tabs = ([["overview", T("نظرة عامة", "Overview"), true], ["charter", T("الميثاق", "Charter"), true], ["planning", T("التخطيط و WBS", "Planning & WBS"), mod("planning")],
+    ["gantt", T("الجدول الزمني", "Schedule"), mod("scheduling")], ["risks", T("المخاطر", "Risks"), mod("risks")], ["finance", T("المالية", "Finance"), can("finance.read") && mod("financial")],
+    ["resources", T("الموارد", "Resources"), mod("resources")], ["stakeholders", T("أصحاب المصلحة و RACI", "Stakeholders & RACI"), true], ["documents", T("الوثائق", "Documents"), can("docs.read") && mod("documents")],
+    ["chat", T("المحادثة الذكية", "Knowledge chat"), can("chat.use") && mod("knowledge")], ["governance", T("الاعتمادات والتغييرات", "Approvals & changes"), mod("governance")],
+    ["value", T("المؤشرات والمنافع", "KPIs & benefits"), true], ["reports", T("التقارير", "Reports"), can("report.read") && mod("reports")], ["log", T("سجل الإنجاز", "Activity log"), can("project.write")]] as [string, string, boolean][])
+    .filter(t => t[2]).map(t => [t[0], t[1]] as [string, string]);
   return <div className="page">
     <Async q={q}>{p => { const stages: string[] = meta?.lifecycle || [], at = stages.indexOf(p.stage);
       return <>

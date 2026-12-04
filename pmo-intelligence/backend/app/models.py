@@ -66,6 +66,7 @@ class Role(Base):
     name_ar = Column(String(120)); name_en = Column(String(120))
     all_projects = Column(Boolean, default=False)  # platform-wide project visibility
     clearance = Column(Integer, default=1)  # 0 public,1 internal,2 confidential,3 restricted
+    modules = Column(JSON)  # screens this account type sees; NULL = built-in default
     permissions = relationship("Permission", secondary=role_permissions, lazy="selectin")
 
 
@@ -652,3 +653,22 @@ class Setting(Base):
     __tablename__ = "settings"
     key = Column(String(60), primary_key=True)
     value = Column(JSON)
+
+
+class LLMCall(Base):
+    """One row per call to the configured language model: who asked, for what, and what it cost."""
+    __tablename__ = "llm_calls"
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, default=now, index=True)
+    user_id = OptFK("users.id"); project_id = Column(Integer)
+    purpose = Column(String(40)); provider = Column(String(30)); model = Column(String(120))
+    input_tokens = Column(Integer, default=0); output_tokens = Column(Integer, default=0); cached_tokens = Column(Integer, default=0)
+    latency_ms = Column(Integer, default=0); ok = Column(Boolean, default=True); cache_hit = Column(Boolean, default=False)
+    error = Column(String(400))
+
+
+class LLMCache(Base):
+    """Answer cache: the same question over the same evidence with the same model costs no tokens twice."""
+    __tablename__ = "llm_cache"
+    key = Column(String(64), primary_key=True)
+    purpose = Column(String(40)); response = Column(Text); created_at = Column(DateTime, default=now)

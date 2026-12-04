@@ -15,7 +15,23 @@ from .db import Base, SessionLocal, engine
 from .services import automation, core
 
 
+def upgrade_schema():
+    """create_all() adds new tables but not new columns; add those here so an existing database keeps working."""
+    from sqlalchemy import inspect, text
+    insp = inspect(engine)
+    wanted = {"roles": [("modules", "JSON")]}
+    with engine.begin() as con:
+        for table, cols in wanted.items():
+            if not insp.has_table(table):
+                continue
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, kind in cols:
+                if name not in have:
+                    con.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
+
+
 def init_db():
+    upgrade_schema()
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
         seed.seed_reference(db)

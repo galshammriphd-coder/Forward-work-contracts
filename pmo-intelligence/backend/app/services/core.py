@@ -19,6 +19,8 @@ from ..engines import scheduling
 def get_settings(db: Session) -> dict:
     out = copy.deepcopy(config.DEFAULT_SETTINGS)
     for s in db.scalars(select(m.Setting)):
+        if s.key.startswith("_"):  # server-side secrets (e.g. the model API key) never enter the settings sent to browsers
+            continue
         if isinstance(out.get(s.key), dict) and isinstance(s.value, dict):
             out[s.key].update(s.value)
         else:

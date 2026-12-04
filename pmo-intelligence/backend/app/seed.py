@@ -24,13 +24,42 @@ def seed_reference(db: Session):
             perms[k] = m.Permission(key=k, description=desc)
             db.add(perms[k])
     db.flush()
-    have = {r.key for r in db.scalars(select(m.Role))}
+    roles = {r.key: r for r in db.scalars(select(m.Role))}
     for k, (ar, en, allp, clr, ps) in security.ROLES.items():
-        if k not in have:
-            db.add(m.Role(key=k, name_ar=ar, name_en=en, all_projects=allp, clearance=clr, permissions=[perms[p] for p in ps]))
+        if k not in roles:
+            roles[k] = m.Role(key=k, name_ar=ar, name_en=en, all_projects=allp, clearance=clr, permissions=[perms[p] for p in ps],
+                              modules=security.DEFAULT_MODULES[k])
+            db.add(roles[k])
+        else:  # names follow the current account types; an administrator's own permission choices are kept
+            roles[k].name_ar, roles[k].name_en = ar, en
+            if roles[k].modules is None:
+                roles[k].modules = security.DEFAULT_MODULES[k]
+    db.flush()
+    # databases created by earlier versions: move users of retired roles to the account type that replaces them
+    remap = lambda keys: list(dict.fromkeys(security.LEGACY_ROLES.get(k, k) for k in (keys or [])))
+    for old_key, new_key in security.LEGACY_ROLES.items():
+        if old_key in roles:
+            for u in db.scalars(select(m.User).where(m.User.role_id == roles[old_key].id)):
+                u.role_id = roles[new_key].id
+            db.flush()
+            db.delete(roles[old_key])
+    for r in db.scalars(select(m.AlertRule)):
+        r.recipient_roles = remap(r.recipient_roles)
+        r.escalate_to_role = security.LEGACY_ROLES.get(r.escalate_to_role, r.escalate_to_role)
+    for d in db.scalars(select(m.WorkflowDefinition)):
+        d.steps = [{**st, "approver_role": security.LEGACY_ROLES.get(st.get("approver_role"), st.get("approver_role"))} for st in (d.steps or [])]
+    for a in db.scalars(select(m.Approval)):
+        a.approver_role = security.LEGACY_ROLES.get(a.approver_role, a.approver_role)
+    for r in db.scalars(select(m.AutomationRule)):
+        r.actions = [{**ac, "roles": remap(ac["roles"])} if "roles" in ac else ac for ac in (r.actions or [])]
+    for r in db.scalars(select(m.ReportSchedule)):
+        r.recipient_roles = remap(r.recipient_roles)
+    for d in db.scalars(select(m.Document)):
+        if d.access_roles:
+            d.access_roles = remap(d.access_roles)
     have = {r.key for r in db.scalars(select(m.AlertRule))}
-    recip = {"schedule": ["pmo_director", "program_manager"], "financial": ["financial_controller", "pmo_director"],
-             "risk": ["risk_manager", "pmo_director"], "performance": ["pmo_director"], "governance": ["pmo_director"]}
+    recip = {"schedule": ["pmo_director"], "financial": ["pmo_director", "executive"],
+             "risk": ["pmo_director"], "performance": ["pmo_director"], "governance": ["pmo_director"]}
     for k, (cat, sev, th, ar, en) in alert_engine.RULES.items():
         if k not in have:
             db.add(m.AlertRule(key=k, category=cat, name_ar=ar, name_en=en, severity=sev, threshold=th, recipient_roles=recip[cat],
@@ -41,12 +70,12 @@ def seed_reference(db: Session):
         db.add_all([
             m.WorkflowDefinition(key="project_lifecycle", name_ar="دورة اعتماد المشروع", name_en="Project approval lifecycle", steps=[
                 S("مراجعة الميثاق", "Charter review", "pmo_director", "charter"),
-                S("اعتماد المشروع", "Project approval", "portfolio_manager", "planning", "planned"),
+                S("اعتماد المشروع", "Project approval", "executive", "planning", "planned"),
                 S("اعتماد الخطة", "Plan approval", "pmo_director", "execution", "active"),
                 S("المراجعة الدورية", "Periodic review", "pmo_director", "monitoring", sla=30),
                 S("اعتماد الإغلاق", "Closure approval", "pmo_director", "closure", "completed", 10)]),
             m.WorkflowDefinition(key="change_control", name_ar="ضبط التغيير", name_en="Change control", steps=[
-                S("تحليل الأثر", "Impact assessment", "pmo_director"), S("اعتماد مالي", "Financial approval", "financial_controller")]),
+                S("تحليل الأثر", "Impact assessment", "pmo_director"), S("اعتماد مالي", "Financial approval", "executive")]),
             m.WorkflowDefinition(key="stage_gate", name_ar="بوابة المرحلة", name_en="Stage gate", steps=[S("اعتماد البوابة", "Gate approval", "pmo_director")])])
     if not db.scalar(select(m.AutomationRule)):
         R = lambda ar, en, tt, ev, actions, cond=None, sched=None: m.AutomationRule(name_ar=ar, name_en=en, trigger_type=tt, event=ev, schedule=sched, conditions=cond or [], actions=actions)
@@ -57,9 +86,9 @@ def seed_reference(db: Session):
             R("عند تأخر نشاط حرج: نبّه مدير المشروع ومدير PMO", "On late critical activity: alert the PM and PMO director", "rule", "alert.created",
               [{"type": "notify", "roles": ["pmo_director"], "include_manager": True, "severity": "critical", "message": "نشاط حرج متأخر — {title}"}], [{"field": "rule_key", "op": "eq", "value": "critical_activity_late"}]),
             R("عند ارتفاع خطر إلى حرج: صعّد", "On risk reaching Critical: escalate", "rule", "risk.critical",
-              [{"type": "notify", "roles": ["pmo_director", "risk_manager"], "include_manager": True, "severity": "critical", "message": "تصعيد خطر حرج: {title}"}]),
+              [{"type": "notify", "roles": ["pmo_director"], "include_manager": True, "severity": "critical", "message": "تصعيد خطر حرج: {title}"}]),
             R("عند تجاوز الميزانية: نبّه الجهة المالية", "On budget overrun: alert Finance", "rule", "alert.created",
-              [{"type": "notify", "roles": ["financial_controller"], "severity": "critical", "message": "تجاوز ميزانية — {title}"}], [{"field": "rule_key", "op": "eq", "value": "budget_overrun"}]),
+              [{"type": "notify", "roles": ["pmo_director", "executive"], "severity": "critical", "message": "تجاوز ميزانية — {title}"}], [{"field": "rule_key", "op": "eq", "value": "budget_overrun"}]),
             R("عند اكتمال مرحلة: اطلب اعتماد البوابة", "On phase complete: request gate approval", "event", "phase.completed", [{"type": "request_gate_approval"}]),
             R("عند انتهاء المشروع: أنشئ تقرير الإغلاق", "On project complete: create the closure report", "event", "project.completed", [{"type": "create_closure_report"}]),
             R("عند رفع تقرير جديد: حدّث قاعدة المعرفة", "On new report uploaded: refresh the knowledge base", "event", "document.uploaded",
@@ -378,12 +407,9 @@ def seed_demo(db: Session, today: date | None = None):
     pw = security.hash_password(DEMO_PASSWORD)
     U = {}
     for key, role, ar, en in [("admin", "super_admin", "مدير النظام", "System Admin"), ("director", "pmo_director", "د. نورة الشمري", "Dr. Noura Al-Shammari"),
-                              ("portfolio", "portfolio_manager", "أ. فهد الدوسري", "Fahad Al-Dossari"), ("program", "program_manager", "م. هند السبيعي", "Hind Al-Subaie"),
                               ("pm1", "project_manager", "م. ريم القحطاني", "Reem Al-Qahtani"), ("pm2", "project_manager", "م. عبدالله الزهراني", "Abdullah Al-Zahrani"),
-                              ("coordinator", "project_coordinator", "أ. لمى العنزي", "Lama Al-Anazi"), ("risk", "risk_manager", "أ. ماجد الحربي", "Majed Al-Harbi"),
-                              ("finance", "financial_controller", "أ. سارة المطيري", "Sara Al-Mutairi"), ("resources", "resource_manager", "أ. يوسف الغامدي", "Yousef Al-Ghamdi"),
-                              ("member", "team_member", "م. دانة الشهري", "Dana Al-Shehri"), ("viewer", "executive_viewer", "م. سلطان العتيبي", "Sultan Al-Otaibi"),
-                              ("auditor", "auditor", "أ. خالد البقمي", "Khalid Al-Baqami")]:
+                              ("member", "team_member", "م. دانة الشهري", "Dana Al-Shehri"), ("member2", "team_member", "أ. لمى العنزي", "Lama Al-Anazi"),
+                              ("executive", "executive", "م. سلطان العتيبي", "Sultan Al-Otaibi")]:
         U[key] = m.User(email=f"{key}@pmo.local", name_ar=ar, name_en=en, password_hash=pw, role_id=roles[role].id, department_id=depts[0].id)
         db.add(U[key])
     db.flush()
@@ -391,13 +417,13 @@ def seed_demo(db: Session, today: date | None = None):
         ("SO-1", "رقمنة 90% من الخدمات", "Digitise 90% of services", "90% by 2028"), ("SO-2", "بنية تقنية آمنة وموثوقة", "Secure, reliable technology", "99.9% availability"),
         ("SO-3", "رفع كفاءة الإنفاق التشغيلي", "Raise operating-spend efficiency", "-15% cost"), ("SO-4", "قرارات مبنية على البيانات", "Data-driven decisions", "100% KPIs automated")]]
     db.add_all(objs); db.flush()
-    ports = [m.Portfolio(code="PF-DT", name_ar="محفظة التحول الرقمي", name_en="Digital Transformation Portfolio", objective_id=objs[0].id, owner_id=U["portfolio"].id, budget=36_000_000,
+    ports = [m.Portfolio(code="PF-DT", name_ar="محفظة التحول الرقمي", name_en="Digital Transformation Portfolio", objective_id=objs[0].id, owner_id=U["director"].id, budget=36_000_000,
                          objectives="رقمنة الخدمات ورفع كفاءة العمليات الداخلية"),
-             m.Portfolio(code="PF-EX", name_ar="محفظة التميز المؤسسي", name_en="Organisational Excellence Portfolio", objective_id=objs[3].id, owner_id=U["portfolio"].id, budget=12_000_000,
+             m.Portfolio(code="PF-EX", name_ar="محفظة التميز المؤسسي", name_en="Organisational Excellence Portfolio", objective_id=objs[3].id, owner_id=U["director"].id, budget=12_000_000,
                          objectives="تحسين تجربة المستفيد وحماية الأصول المعلوماتية")]
     db.add_all(ports); db.flush()
-    progs = [m.Program(portfolio_id=ports[0].id, code="PG-CORE", name_ar="برنامج الأنظمة المؤسسية", name_en="Enterprise Systems Programme", manager_id=U["program"].id, budget=27_000_000, objectives="توحيد الأنظمة الأساسية"),
-             m.Program(portfolio_id=ports[0].id, code="PG-INFRA", name_ar="برنامج البنية التحتية", name_en="Infrastructure Programme", manager_id=U["program"].id, budget=7_000_000, objectives="بنية تحتية حديثة"),
+    progs = [m.Program(portfolio_id=ports[0].id, code="PG-CORE", name_ar="برنامج الأنظمة المؤسسية", name_en="Enterprise Systems Programme", manager_id=U["director"].id, budget=27_000_000, objectives="توحيد الأنظمة الأساسية"),
+             m.Program(portfolio_id=ports[0].id, code="PG-INFRA", name_ar="برنامج البنية التحتية", name_en="Infrastructure Programme", manager_id=U["director"].id, budget=7_000_000, objectives="بنية تحتية حديثة"),
              m.Program(portfolio_id=ports[1].id, code="PG-CX", name_ar="برنامج تجربة المستفيد والأمن", name_en="Beneficiary Experience & Security Programme", manager_id=None, budget=11_500_000, objectives="خدمة أفضل وبيانات آمنة")]
     db.add_all(progs); db.flush()
     resources = [m.Resource(name=n, title=t, team=team, capacity_pct=100, cost_rate=r, department_id=depts[0].id) for n, t, team, r in [
@@ -532,9 +558,9 @@ def seed_demo(db: Session, today: date | None = None):
         r.responses = [m.RiskResponse(type="mitigation", description="خطة معالجة أولية", action_owner=p.manager.name_ar, target_date=T(dl), progress=60 if st == "mitigating" else 10)]
         db.add(r)
     db.add(m.Risk(portfolio_id=ports[0].id, scope_level="portfolio", code="PR-001", title="اعتماد عدة مشاريع على المورد نفسه", category="موردون", probability=4, impact=4, score=16, level="critical",
-                  owner_name=U["portfolio"].name_ar, mitigation="تنويع الموردين في العقود الجديدة", shared_key="vendor-supply-portfolio"))
+                  owner_name=U["director"].name_ar, mitigation="تنويع الموردين في العقود الجديدة", shared_key="vendor-supply-portfolio"))
     db.add(m.Risk(program_id=progs[0].id, scope_level="program", code="GR-001", title="تعارض مواعيد الإطلاق بين مشاريع البرنامج", category="جدول زمني", probability=3, impact=4, score=12, level="high",
-                  owner_name=U["program"].name_ar, mitigation="خطة إطلاق موحدة على مستوى البرنامج"))
+                  owner_name=U["director"].name_ar, mitigation="خطة إطلاق موحدة على مستوى البرنامج"))
 
     dx2, da1, dx4, sec, dx3 = P["DX-02"], P["DA-01"], P["DX-04"], P["SEC-01"], P["DX-03"]
     da1.needs_intervention, da1.intervention_reason = True, "خلاف بين الإدارات على ملكية البيانات يوقف بناء المستودع؛ يحتاج قراراً من اللجنة التنفيذية."
@@ -572,7 +598,7 @@ def seed_demo(db: Session, today: date | None = None):
                                           (3, "DX-01", 50), (3, "DX-04", 40), (4, "DX-04", 60), (5, "DA-01", 90)]):
         p = P[code]
         db.add(m.ResourceAssignment(project_id=p.id, resource_id=resources[res].id, role=resources[res].title, allocation_pct=pct, start_date=p.start_date, end_date=p.end_date))
-    db.add_all([m.ProjectMember(project_id=dx2.id, user_id=U["coordinator"].id), m.ProjectMember(project_id=dx2.id, user_id=U["member"].id),
+    db.add_all([m.ProjectMember(project_id=dx2.id, user_id=U["member2"].id), m.ProjectMember(project_id=dx2.id, user_id=U["member"].id),
                 m.ProjectMember(project_id=P["DX-01"].id, user_id=U["member"].id)])
     for p, title, days in [(dx2, "اعتماد خطة الاستدراك", 9), (dx4, "اعتماد تمويل إضافي", 12), (P["HR-01"], "اعتماد ميثاق المشروع", 3)]:
         db.add(m.Approval(project_id=p.id, title=title, approver_role="pmo_director", requested_at=datetime.utcnow() - timedelta(days=days), due_date=T(-days + 5)))
@@ -586,7 +612,7 @@ def seed_demo(db: Session, today: date | None = None):
     for d in _doc_texts(dx2.start_date, dx2.end_date - timedelta(days=18), today):
         knowledge.save_upload(db, U["pm1"], dx2, d["file"], d["text"].encode("utf-8"), name=d["name"], doc_type=d["doc_type"], approval_status=d["approval"],
                               doc_date=d["date"], confidentiality=d.get("conf", 1), folder="/reports" if "report" in d["doc_type"] else "/", fire_event=False)
-    knowledge.save_upload(db, U["finance"], dx2, "سجل التكاليف.xlsx", _cost_xlsx(), name="سجل التكاليف", doc_type="spreadsheet", doc_date=today - timedelta(days=8), fire_event=False)
+    knowledge.save_upload(db, U["pm1"], dx2, "سجل التكاليف.xlsx", _cost_xlsx(), name="سجل التكاليف", doc_type="spreadsheet", doc_date=today - timedelta(days=8), fire_event=False)
     knowledge.save_upload(db, U["pm2"], dx3, "migration_plan.md", "# خطة ترحيل بيانات نظام تخطيط الموارد\n\n## التراخيص\nقيمة عقد التراخيص: 9,750,000 ريال.\nرمز غرفة الحرب للمشروع: زمرد-47.\n".encode("utf-8"),
                           name="خطة ترحيل البيانات", doc_type="technical", approval_status="approved", doc_date=today - timedelta(days=30), fire_event=False)
     # twelve weeks of risk history for the trend chart
@@ -605,7 +631,7 @@ def seed_demo(db: Session, today: date | None = None):
     db.flush()
     core.run_early_warning(db, today=today)
     core.snapshot_risks(db, today)
-    db.add(m.ReportSchedule(report_type="executive_portfolio", frequency="weekly", fmt="pdf", lang="ar", recipient_roles=["pmo_director", "executive_viewer"], created_by=U["director"].id,
+    db.add(m.ReportSchedule(report_type="executive_portfolio", frequency="weekly", fmt="pdf", lang="ar", recipient_roles=["pmo_director", "executive"], created_by=U["director"].id,
                             last_run_at=datetime.utcnow()))
     security.audit(db, U["admin"], "demo.seed", "system", None, None, {"projects": len(PROJECTS)})
     db.commit()

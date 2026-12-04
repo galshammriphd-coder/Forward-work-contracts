@@ -4,6 +4,7 @@ import { api, setToken, useApp, useLoad } from "../lib/core";
 import { Async, Register, Tabs } from "../lib/ui";
 import { Answer } from "./Knowledge";
 import { BenefitsRegister, LessonsRegister } from "./ProjectCenter";
+import { Accounts, LlmSettings } from "./AdminAccess";
 
 /* ---------------- AI PMO Copilot ---------------- */
 export function Copilot() {
@@ -51,9 +52,9 @@ export function Lessons() {
 /* ---------------- administration ---------------- */
 export function Admin() {
   const { T, N, can, meta, reloadMeta, fail, toast, user } = useApp();
-  const [tab, setTab] = useState(can("admin.users") ? "users" : "settings");
+  const [tab, setTab] = useState(can("admin.users") ? "users" : can("admin.settings") ? "settings" : "security");
   const users = useLoad<any[]>(tab === "users" && can("admin.users") ? "/admin/users" : null);
-  const roles = useLoad<any>(tab === "roles" && can("admin.users") ? "/admin/roles" : null);
+  const adminS = can("admin.settings");
   const [edit, setEdit] = useState<any>(null);
   const [s, setS] = useState<any>(null);
   const [mfa, setMfa] = useState<any>(null);
@@ -62,21 +63,17 @@ export function Admin() {
   const put = (key: string) => api.put(`/settings/${key}`, s[key]).then(() => { toast(T("حُفظت الإعدادات", "Settings saved")); reloadMeta(); }).catch(fail);
   const saveUser = async () => { try { edit.id ? await api.patch(`/admin/users/${edit.id}`, edit) : await api.post("/admin/users", edit); toast(T("حُفظ المستخدم", "User saved")); setEdit(null); users.reload(); reloadMeta(); } catch (e) { fail(e); } };
   const days: [number, string, string][] = [[6, "الأحد", "Sun"], [0, "الاثنين", "Mon"], [1, "الثلاثاء", "Tue"], [2, "الأربعاء", "Wed"], [3, "الخميس", "Thu"], [4, "الجمعة", "Fri"], [5, "السبت", "Sat"]];
-  const adminS = can("admin.settings");
   return <div className="page">
-    <div className="page-head"><div><h1>{T("الإدارة والإعدادات", "Administration and settings")}</h1><p>{T("المستخدمون والأدوار والصلاحيات، وإعدادات المؤسسة والمخاطر والتقويم والذكاء الاصطناعي.", "Users, roles and permissions; organisation, risk, calendar and AI settings.")}</p></div></div>
-    <Tabs value={tab} onChange={setTab} tabs={[...(can("admin.users") ? [["users", T("المستخدمون", "Users")], ["roles", T("الأدوار والصلاحيات", "Roles & permissions")]] as [string, string][] : []), ["settings", T("إعدادات المنصة", "Platform settings")], ["org", T("الإدارات", "Departments")], ["security", T("أمان حسابي", "My account security")]]} />
+    <div className="page-head"><div><h1>{T("الإدارة والإعدادات", "Administration and settings")}</h1><p>{T("المستخدمون وأنواع الحسابات وما يظهر لكل منها، والربط مع النماذج اللغوية، وإعدادات المنصة.", "Users, account types and what each one sees, the language-model connection, and platform settings.")}</p></div></div>
+    <Tabs value={tab} onChange={setTab} tabs={[...(can("admin.users") ? [["users", T("المستخدمون", "Users")], ["roles", T("أنواع الحسابات والصلاحيات", "Account types & access")]] as [string, string][] : []),
+      ...(adminS ? [["llm", T("الربط مع النماذج اللغوية", "Language-model connection")], ["settings", T("إعدادات المنصة", "Platform settings")], ["org", T("الإدارات", "Departments")]] as [string, string][] : []),
+      ["security", T("أمان حسابي", "My account security")]]} />
     {tab === "users" && <section className="panel"><header><h2>{T("المستخدمون", "Users")}</h2><button className="btn primary sm" onClick={() => setEdit({ role_key: "team_member", is_active: true })}>{T("أضف مستخدماً", "Add user")}</button></header>
       <Async q={users}>{rows => <div className="tbl-wrap"><table className="tbl"><thead><tr><th>{T("الاسم", "Name")}</th><th>{T("البريد الإلكتروني", "Email")}</th><th>{T("الدور", "Role")}</th><th>{T("نطاق المشاريع", "Project scope")}</th><th>{T("تحقق بخطوتين", "Two-step")}</th><th>{T("الحالة", "State")}</th><th /></tr></thead>
         <tbody>{rows.map((u: any) => <tr key={u.id}><td>{N(u)}</td><td><bdi>{u.email}</bdi></td><td>{N(u, "role_name")}</td><td>{u.all_projects ? T("كل المشاريع", "All projects") : T("المشاريع المسندة فقط", "Assigned projects only")}</td><td>{u.mfa_enabled ? T("مفعّل", "On") : "—"}</td>
           <td>{u.is_active ? <span className="tag good">{T("نشط", "Active")}</span> : <span className="tag">{T("موقوف", "Disabled")}</span>}</td><td className="act"><button className="btn ghost sm" onClick={() => setEdit({ ...u, password: "" })}>{T("عدّل", "Edit")}</button></td></tr>)}</tbody></table></div>}</Async></section>}
-    {tab === "roles" && <Async q={roles}>{d => <section className="panel"><header><div><h2>{T("مصفوفة الأدوار والصلاحيات", "Role and permission matrix")}</h2><p>{T("التغيير يسري فوراً على كل من يحمل الدور. دور مدير النظام ثابت.", "Changes apply at once to everyone holding the role. The Super Administrator role is fixed.")}</p></div></header>
-      <div className="tbl-wrap" style={{ maxHeight: "68vh" }}><table className="tbl"><thead><tr><th>{T("الصلاحية", "Permission")}</th>{d.roles.map((r: any) => <th key={r.id} style={{ writingMode: "vertical-rl", whiteSpace: "nowrap", verticalAlign: "bottom", height: 150 }}>{N(r)}</th>)}</tr></thead>
-        <tbody>{d.permissions.map((p: any) => <tr key={p.key}><td><bdi className="strong">{p.key}</bdi><div className="small muted" dir="ltr" style={{ textAlign: "start" }}>{p.description}</div></td>
-          {d.roles.map((r: any) => <td key={r.id}><input type="checkbox" checked={r.permissions.includes(p.key)} disabled={r.key === "super_admin"} aria-label={`${r.key} ${p.key}`}
-            onChange={e => api.patch(`/admin/roles/${r.id}`, { permissions: e.target.checked ? [...r.permissions, p.key] : r.permissions.filter((x: string) => x !== p.key) }).then(() => roles.reload()).catch(fail)} /></td>)}</tr>)}
-          <tr><td className="strong">{T("يرى كل المشاريع", "Sees all projects")}</td>{d.roles.map((r: any) => <td key={r.id}><input type="checkbox" checked={r.all_projects} disabled={r.key === "super_admin"} aria-label={`${r.key} all projects`} onChange={e => api.patch(`/admin/roles/${r.id}`, { all_projects: e.target.checked }).then(() => roles.reload()).catch(fail)} /></td>)}</tr>
-          <tr><td className="strong">{T("مستوى الاطلاع على الوثائق (0–3)", "Document clearance (0–3)")}</td>{d.roles.map((r: any) => <td key={r.id}><select className="input inline" style={{ width: 52 }} value={r.clearance} disabled={r.key === "super_admin"} aria-label={`${r.key} clearance`} onChange={e => api.patch(`/admin/roles/${r.id}`, { clearance: +e.target.value }).then(() => roles.reload()).catch(fail)}>{[0, 1, 2, 3].map(n => <option key={n}>{n}</option>)}</select></td>)}</tr></tbody></table></div></section>}</Async>}
+    {tab === "roles" ? <Accounts /> : null}
+    {tab === "llm" ? <LlmSettings /> : null}
     {tab === "settings" && s && <div className="grid g2">
       <section className="panel"><header><h2>{T("المؤسسة والعرض", "Organisation and display")}</h2></header><div className="body stack"><div className="form-grid">
         <label className="field"><span>{T("اسم المؤسسة (عربي)", "Organisation name (Arabic)")}</span><input className="input" value={s.org.name_ar} onChange={e => setS({ ...s, org: { ...s.org, name_ar: e.target.value } })} /></label>
@@ -96,15 +93,7 @@ export function Admin() {
       <section className="panel"><header><div><h2>{T("سياسة الاحتفاظ بالبيانات", "Data retention")}</h2><p>{T("عدد الأيام قبل الحذف التلقائي. 0 = احتفاظ دائم. سجل التدقيق لا يُحذف آلياً.", "Days before automatic deletion. 0 = keep for ever. The audit trail is never purged automatically.")}</p></div></header><div className="body stack"><div className="form-grid">
         {[["notifications_days", "الإشعارات", "Notifications"], ["automation_runs_days", "سجل تنفيذ الأتمتة", "Automation run log"], ["resolved_alerts_days", "التنبيهات المعالجة", "Resolved alerts"]].map(([k, a, e]) => <label className="field" key={k}><span>{T(a, e)}</span><input className="input" type="number" min={0} value={s.retention?.[k] ?? 0} onChange={ev => setS({ ...s, retention: { ...s.retention, [k]: +ev.target.value } })} /></label>)}</div>
         {adminS && <div><button className="btn primary" onClick={() => put("retention")}>{T("احفظ", "Save")}</button></div>}</div></section>
-      <section className="panel"><header><div><h2>{T("الذكاء الاصطناعي ومعالجة الوثائق", "AI and document processing")}</h2><p>{T("الوضع الافتراضي محلي بالكامل: لا يغادر أي محتوى هذا الخادم.", "The default is fully local: no content leaves this server.")}</p></div></header><div className="body stack">
-        <label className="field"><span>{T("محرك توليد الإجابات", "Answer generation engine")}</span><select className="input" value={s.ai.mode} onChange={e => setS({ ...s, ai: { ...s.ai, mode: e.target.value } })}><option value="local">{T("محلي مدمج (استخلاصي، بلا نموذج خارجي)", "Built-in local (extractive, no external model)")}</option><option value="endpoint">{T("نموذج لغوي عبر واجهة متوافقة مع OpenAI", "Language model through an OpenAI-compatible endpoint")}</option></select></label>
-        {s.ai.mode === "endpoint" && <><div className="form-grid">
-          <label className="field"><span>{T("عنوان الواجهة", "Endpoint URL")}</span><input className="input" dir="ltr" placeholder="http://ollama.internal:11434/v1" value={s.ai.endpoint_url} onChange={e => setS({ ...s, ai: { ...s.ai, endpoint_url: e.target.value } })} /></label>
-          <label className="field"><span>{T("اسم النموذج", "Model name")}</span><input className="input" dir="ltr" value={s.ai.endpoint_model} onChange={e => setS({ ...s, ai: { ...s.ai, endpoint_model: e.target.value } })} /></label></div>
-          <label className="row"><input type="checkbox" checked={s.ai.endpoint_is_external} onChange={e => setS({ ...s, ai: { ...s.ai, endpoint_is_external: e.target.checked } })} />{T("هذه الواجهة خارج شبكة المؤسسة (مزود خارجي)", "This endpoint is outside the organisation's network (external provider)")}</label>
-          {s.ai.endpoint_is_external && <><div className="note warning">{T("سترسل مقتطفات من الوثائق إلى مزود خارجي. لا يعمل هذا الخيار إلا بموافقة مؤسسية صريحة.", "Document excerpts will be sent to an external provider. This works only with explicit organisational consent.")}</div>
-            <label className="row"><input type="checkbox" checked={s.ai.external_consent} onChange={e => setS({ ...s, ai: { ...s.ai, external_consent: e.target.checked } })} />{T("المؤسسة وافقت على إرسال محتوى الوثائق غير السرية إلى هذا المزود", "The organisation has consented to sending non-confidential document content to this provider")}</label>
-            <label className="row"><input type="checkbox" checked={s.ai.allow_confidential_external} onChange={e => setS({ ...s, ai: { ...s.ai, allow_confidential_external: e.target.checked } })} />{T("واسمح أيضاً بالوثائق السرية والمقيدة (غير مستحسن)", "Also allow confidential and restricted documents (not recommended)")}</label></>}</>}
+      <section className="panel"><header><div><h2>{T("فهرسة الوثائق", "Document indexing")}</h2><p>{T("التقسيم والتضمين والبحث تجري على هذا الخادم دائماً.", "Chunking, embedding and search always run on this server.")}</p></div></header><div className="body stack">
         <label className="field"><span>{T("نموذج التضمين (Embeddings)", "Embedding model")}</span><input className="input" dir="ltr" value={s.ai.embedding_model} onChange={e => setS({ ...s, ai: { ...s.ai, embedding_model: e.target.value } })} />
           <small className="muted">{T("local-hash-v1 مدمج. لنموذج عصبي محلي أدخل اسمه أو مساره بعد تثبيت sentence-transformers، ثم أعد فهرسة الوثائق.", "local-hash-v1 is built in. For a local neural model enter its name or path after installing sentence-transformers, then re-index documents.")}</small></label>
         {adminS && <div><button className="btn primary" onClick={() => put("ai")}>{T("احفظ", "Save")}</button></div>}</div></section></div>}

@@ -22,7 +22,7 @@ backend/app/
       text.py              Arabic normalisation, stemming, bilingual concept map, injection patterns
       index.py             chunking, EmbeddingProvider, VectorStore, indexing
       retrieval.py         permission filter → BM25 + vector → RRF → rerank
-      answer.py            grounded answers + citations, LLMProvider abstraction, summaries, extraction, version diff
+      answer.py            grounded answers + citations, summaries, extraction, version diff
       compare.py           document comparison and conflict detection
       facts.py             labelled-fact extraction shared by charter analysis and comparison
    ai/
@@ -128,7 +128,7 @@ Isolation is enforced three times: the router checks project access, the retriev
 
 | Level | Mechanism |
 |---|---|
-| Platform | 22 permissions grouped into 12 roles; editable matrix in Administration |
+| Platform | 22 permissions and 19 screens (modules) per account type; 5 account types (super_admin, pmo_director, project_manager, team_member, executive); editable in Administration. Hidden screens are refused server-side via `MODULE_ROUTES` in `security.current_user` |
 | Portfolio / programme | `portfolio.read/write`; programme managers see their programmes' projects |
 | Project | `Role.all_projects`, else membership, project manager, or programme manager |
 | Document | confidentiality 0–3 against role clearance; optional explicit role list; uploader always |
@@ -157,7 +157,7 @@ A project outside the user's scope answers `404`, the same as a project that doe
 
 - **Neural embeddings**: set `ai.embedding_model` to a sentence-transformers model available locally, then re-index.
 - **pgvector / Qdrant**: implement `upsert` and `search` of `rag/index.py::SqlVectorStore` against the new store.
-- **Language model**: Administration → AI → OpenAI-compatible endpoint. The model only rewrites already-retrieved evidence; refusal and citations stay with the retriever.
+- **Language model**: Administration → LLM connection (`ai/llm.py`). Providers: Anthropic (official SDK), OpenAI, OpenRouter, Gemini, Ollama, custom OpenAI-compatible. Key encrypted at rest with a key derived from `PMO_SECRET_KEY`, stored in the `_llm_secret` setting and never returned to clients. `ai/llm_tasks.py` holds every generation task (charter extraction and gaps, WBS, risks, document narratives, grounded answers, summaries, copilot note); each result passes rule checks (verbatim quote located, numbers grounded, citation indices valid, engine-computed scores and dates) and falls back to the rule engine on failure. Answers are cached in `llm_cache`; every call is logged with token counts in `llm_calls`. Documents with confidentiality ≥ 2 are not sent to a non-local provider unless `allow_confidential` is set.
 - **New register**: add the model, then one line in `api_crud.py::REG` and a `<Register>` in the frontend.
 - **New alert rule**: add it to `engines/alerts.py::RULES` and `evaluate`; it appears in the rules screen after restart.
 - **Integrations**: outbound through the automation `webhook` action; inbound through the REST API with a bearer token.
@@ -173,5 +173,4 @@ A project outside the user's scope answers `404`, the same as a project that doe
 | `PMO_SCHEDULER` | `1` | background jobs: scheduled rules, report schedules, risk snapshots, retention |
 | `PMO_MAX_UPLOAD_MB` | `40` | upload size limit |
 | `PMO_TOKEN_TTL_MINUTES` | `480` | session length |
-| `PMO_LLM_API_KEY` | empty | key for the optional LLM endpoint |
 | `PMO_PDF_FONT` | DejaVu Sans if found | TTF with Arabic glyphs for PDF reports |

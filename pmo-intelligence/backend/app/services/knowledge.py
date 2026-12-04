@@ -267,6 +267,15 @@ def chat(db: Session, user: m.User, project: m.Project, conv: m.ProjectConversat
                 f"spent {mt['actual']:,.0f} of {mt['budget']:,.0f}, {mt['late_activities']} late activities, {mt['risk_counts']['critical']} critical risks.")})
         s = rag_answer.summarize(db, pool, 6 if intent == "summary" else 5)
         if s["citations"]:
+            from ..ai import llm, llm_tasks
+            if llm.is_on(db):   # the model writes the summary from the selected extracts only; figures are checked
+                try:
+                    written = llm_tasks.grounded_summary(db, s["citations"], lang, confidential=any((d.confidentiality or 0) >= 2 for d in pool),
+                                                         user_id=user.id, project_id=project.id)
+                    if written:
+                        s = {**s, "text": written}
+                except llm.LLMError:
+                    pass
             used = sorted({(c["doc_date"] or "", c["document"]) for c in s["citations"]}, reverse=True)
             head = ("ملخص من: " if ar else "Summary of: ") + "، ".join(f"{n} ({d})" if d else n for d, n in used)
             blocks.append({"kind": "documented", "text": head + "\n" + renumber(s["citations"], s["text"])})

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import re
 import hashlib
 import hmac
 import os
@@ -33,21 +34,42 @@ PERMISSIONS = {
 }
 _ALL = set(PERMISSIONS)
 _VIEW = {"portfolio.read", "project.read", "finance.read", "docs.read", "report.read", "copilot.use", "chat.use"}
-# key: (name_ar, name_en, all_projects, clearance, permissions)
+# The five account types. key: (name_ar, name_en, all_projects, clearance, permissions)
 ROLES = {
-    "super_admin": ("مدير النظام", "Super Administrator", True, 3, _ALL),
-    "pmo_director": ("مدير مكتب إدارة المشاريع", "PMO Director", True, 3, _ALL - {"admin.users"}),
-    "portfolio_manager": ("مدير المحفظة", "Portfolio Manager", True, 2, _VIEW | {"portfolio.write", "project.write", "risk.write", "approve", "benefit.write", "initiation.use"}),
-    "program_manager": ("مدير البرنامج", "Program Manager", False, 2, _VIEW | {"project.write", "schedule.write", "risk.write", "resource.write", "docs.write", "approve", "benefit.write", "initiation.use"}),
+    "super_admin": ("مدير النظام", "System Administrator", True, 3, _ALL),
+    "pmo_director": ("مدير مكتب إدارة المشاريع", "PMO Director", True, 3, _ALL - {"admin.users", "admin.settings"}),
     "project_manager": ("مدير المشروع", "Project Manager", False, 2, _VIEW | {"project.write", "schedule.write", "risk.write", "finance.write", "resource.write", "docs.write", "benefit.write", "initiation.use"}),
-    "project_coordinator": ("منسق المشروع", "Project Coordinator", False, 1, _VIEW | {"schedule.write", "docs.write", "risk.write"}),
-    "risk_manager": ("مدير المخاطر", "Risk Manager", True, 2, _VIEW | {"risk.write", "automation.write"}),
-    "financial_controller": ("المراقب المالي", "Financial Controller", True, 2, _VIEW | {"finance.write", "approve"}),
-    "resource_manager": ("مدير الموارد", "Resource Manager", True, 1, _VIEW | {"resource.write"}),
-    "team_member": ("عضو فريق", "Team Member", False, 1, {"project.read", "docs.read", "chat.use", "docs.write"}),
-    "executive_viewer": ("مطّلع تنفيذي", "Executive Viewer", True, 2, _VIEW),
-    "auditor": ("مدقق", "Auditor", True, 3, _VIEW | {"audit.read"}),
+    "team_member": ("عضو فريق عمل", "Team Member", False, 1, {"project.read", "docs.read", "chat.use", "docs.write"}),
+    "executive": ("مسؤول تنفيذي", "Executive", True, 2, _VIEW | {"approve"}),
 }
+# roles of earlier versions -> the account type that replaces them
+LEGACY_ROLES = {"portfolio_manager": "pmo_director", "program_manager": "project_manager", "project_coordinator": "team_member",
+                "risk_manager": "project_manager", "financial_controller": "project_manager", "resource_manager": "project_manager",
+                "executive_viewer": "executive", "auditor": "executive"}
+
+# Screens of the platform. The system administrator decides which of them each account type sees.
+MODULES = ["dashboard", "strategy", "portfolios", "programs", "projects", "initiation", "planning", "scheduling", "risks", "financial",
+           "resources", "documents", "knowledge", "governance", "automation", "reports", "copilot", "lessons", "admin"]
+DEFAULT_MODULES = {
+    "super_admin": MODULES,
+    "pmo_director": MODULES,
+    "project_manager": ["dashboard", "projects", "initiation", "planning", "scheduling", "risks", "financial", "resources", "documents", "knowledge", "governance", "reports", "copilot", "lessons", "admin"],
+    "team_member": ["dashboard", "projects", "planning", "scheduling", "risks", "resources", "documents", "knowledge", "lessons", "admin"],
+    "executive": ["dashboard", "strategy", "portfolios", "programs", "projects", "risks", "financial", "documents", "knowledge", "governance", "reports", "copilot", "lessons", "admin"],
+}
+# A hidden screen is also closed on the server: its endpoints answer 403, not just the menu entry.
+MODULE_ROUTES = [(re.compile(p), mod) for p, mod in [
+    (r"^/api/strategy", "strategy"), (r"^/api/copilot", "copilot"), (r"^/api/reports/export", "reports"), (r"^/api/initiation", "initiation"),
+    (r"^/api/projects/\d+/finance$", "financial"), (r"^/api/projects/\d+/(documents|conflicts|knowledge)", "documents"),
+    (r"^/api/documents", "documents"), (r"^/api/projects/\d+/conversations", "knowledge"),
+    (r"^/api/automation/rules", "automation"), (r"^/api/audit", "governance"), (r"^/api/admin", "admin")]]
+
+
+def modules_of(user) -> list:
+    if user.role.key == "super_admin":
+        return MODULES
+    mods = user.role.modules
+    return list(mods) if isinstance(mods, list) else DEFAULT_MODULES.get(user.role.key, [])
 
 
 # ---------- passwords & tokens ----------
@@ -96,6 +118,12 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> m.User:
     if not user or not user.is_active or (user.token_version or 0) != data.get("tv", 0):
         raise HTTPException(401, "Session is no longer valid")
     request.state.user = user
+    path = request.url.path
+    for rx, mod in MODULE_ROUTES:
+        if rx.search(path):
+            if mod not in modules_of(user):
+                raise HTTPException(403, "This screen is not enabled for your account type")
+            break
     return user
 
 

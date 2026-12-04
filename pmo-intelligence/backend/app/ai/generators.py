@@ -150,7 +150,7 @@ def generate_schedule(draft: dict, calendar: scheduling.Calendar) -> dict:
     names = {p["key"]: p["name"] for p in draft["phases"]}
     milestones = [dict(mm) for mm in draft.get("milestones", []) if mm.get("tag") == "extracted" or mm.get("tag") == "user"]
     have = {mm["name"] for mm in milestones}
-    for k, _, _, _ in PHASES:
+    for k in names:
         if k in phase_end:
             n = f"اكتمال مرحلة {names[k]}" if ar else f"{names[k]} complete"
             if n not in have:
@@ -241,7 +241,7 @@ def _table(head: list[str], rows: list[list]) -> str:
     return "\n".join([" | ".join(head)] + [" | ".join("" if c is None else str(c) for c in r) for r in rows])
 
 
-def generate_documents(draft: dict) -> list[dict]:
+def generate_documents(draft: dict, narratives: dict | None = None) -> list[dict]:
     """19 management-document drafts built from the reviewed draft. Sections with no data say so."""
     ar = draft.get("language") == "ar"
     T = lambda a, e: a if ar else e
@@ -257,7 +257,11 @@ def generate_documents(draft: dict) -> list[dict]:
     docs = []
 
     def doc(key, ar_t, en_t, body):
-        docs.append({"key": key, "title": T(ar_t, en_t), "content": head(T(ar_t, en_t)) + "\n" + body.strip() + "\n", "tag": "ai", "approved": False})
+        written = (narratives or {}).get(key)   # prose written by the connected model, checked against the brief
+        if written:
+            body = f"## {T('نظرة عامة', 'Overview')}\n{written}\n\n" + body.strip()
+        docs.append({"key": key, "title": T(ar_t, en_t), "content": head(T(ar_t, en_t)) + "\n" + body.strip() + "\n", "tag": "ai",
+                     "approved": False, "by": "llm" if written else "rules"})
 
     doc("charter", "ميثاق المشروع", "Project Charter", "\n\n".join([
         f"## {T('البيانات الأساسية', 'Key data')}\n" + _table([T('البند', 'Item'), T('القيمة', 'Value')], [

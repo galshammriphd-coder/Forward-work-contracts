@@ -21,6 +21,7 @@ from .engines.scheduling import ScheduleError
 from .rag import answer as rag_answer
 from .rag import compare as rag_compare
 from .rag import retrieval
+from .ai import llm
 from .services import automation, copilot, core, initiation, knowledge, reports
 
 router = APIRouter(prefix="/api")
@@ -59,7 +60,8 @@ def login(request: Request, data: dict = Body(...), db: Session = DB):
 
 def _me(u: m.User) -> dict:
     return {**core.to_dict(u), "role_key": u.role.key, "role_name_ar": u.role.name_ar, "role_name_en": u.role.name_en,
-            "permissions": sorted(security.perms(u)), "all_projects": u.role.all_projects}
+            "permissions": sorted(security.perms(u)), "all_projects": u.role.all_projects, "modules": security.modules_of(u),
+            "clearance": u.role.clearance}
 
 
 @router.get("/auth/me")
@@ -100,7 +102,8 @@ def meta(db: Session = DB, user=User):
     return {"lifecycle": LIFECYCLE, "doc_types": knowledge.DOC_TYPES, "report_types": [{"key": k, "name_ar": v[0], "name_en": v[1], "needs_project": v[2]} for k, v in reports.TYPES.items()],
             "events": automation.EVENTS, "actions": automation.ACTIONS, "roles": [{"key": r.key, "name_ar": r.name_ar, "name_en": r.name_en} for r in db.scalars(select(m.Role))],
             "users": [{"id": u.id, "name_ar": u.name_ar, "name_en": u.name_en, "role_key": u.role.key} for u in db.scalars(select(m.User).where(m.User.is_active))],
-            "settings": core.get_settings(db), "severities": alert_engine.SEVERITIES}
+            "settings": core.get_settings(db), "severities": alert_engine.SEVERITIES, "modules": security.MODULES,
+            "llm": {k: v for k, v in llm.public(db).items() if k in ("on", "provider", "model")}}
 
 
 @router.get("/dashboard")
@@ -512,7 +515,18 @@ def content(doc_id: int, version: int | None = None, db: Session = DB, user=User
 
 @router.get("/documents/{doc_id}/summary")
 def doc_summary(doc_id: int, db: Session = DB, user=User):
-    return rag_answer.summarize(db, [_doc(db, user, doc_id)])
+    d = _doc(db, user, doc_id)
+    out = rag_answer.summarize(db, [d])
+    if out["citations"] and llm.is_on(db):
+        from .ai import llm_tasks
+        try:
+            written = llm_tasks.grounded_summary(db, out["citations"], d.language or "ar", confidential=(d.confidentiality or 0) >= 2, user_id=user.id, project_id=d.project_id)
+            if written:
+                out = {**out, "text": written, "by": "llm"}
+        except llm.LLMError:
+            pass
+        db.commit()
+    return out
 
 
 @router.get("/documents/{doc_id}/tables")
@@ -1005,7 +1019,11 @@ def update_user(uid: int, request: Request, data: dict = Body(...), db: Session 
 @router.get("/admin/roles")
 def roles(db: Session = DB, user=security.need("admin.users")):
     return {"permissions": [{"key": k, "description": v} for k, v in security.PERMISSIONS.items()],
-            "roles": [{**core.to_dict(r), "permissions": sorted(p.key for p in r.permissions)} for r in db.scalars(select(m.Role).order_by(m.Role.id))]}
+            "modules": security.MODULES,
+            "roles": [{**core.to_dict(r), "permissions": sorted(p.key for p in r.permissions),
+                       "modules": security.MODULES if r.key == "super_admin" else (r.modules if isinstance(r.modules, list) else security.DEFAULT_MODULES.get(r.key, [])),
+                       "users": db.scalar(select(func.count()).select_from(m.User).where(m.User.role_id == r.id))}
+                      for r in db.scalars(select(m.Role).order_by(m.Role.id))]}
 
 
 @router.patch("/admin/roles/{rid}")
@@ -1020,6 +1038,48 @@ def update_role(rid: int, request: Request, data: dict = Body(...), db: Session 
     for k in ("all_projects", "clearance"):
         if k in data:
             setattr(r, k, data[k])
-    security.audit(db, user, "role.update", "role", rid, None, {"permissions": data.get("permissions")}, request)
+    if "modules" in data:
+        r.modules = [x for x in security.MODULES if x in set(data["modules"])]
+    if data.get("reset"):
+        ar, en, allp, clr, ps = security.ROLES[r.key]
+        r.all_projects, r.clearance, r.modules = allp, clr, security.DEFAULT_MODULES[r.key]
+        r.permissions = list(db.scalars(select(m.Permission).where(m.Permission.key.in_(ps))))
+    security.audit(db, user, "role.update", "role", rid, None, {k: data.get(k) for k in ("permissions", "modules", "all_projects", "clearance", "reset") if k in data}, request)
     db.commit()
     return {"ok": True}
+
+
+# ---------- language-model connection (system administrator) ----------
+@router.get("/admin/llm")
+def llm_get(db: Session = DB, user=security.need("admin.settings")):
+    return {"config": llm.public(db), "providers": {k: {x: v[x] for x in ("label", "base_url", "needs_key", "local", "default_model", "models")} for k, v in llm.PROVIDERS.items()},
+            "usage": llm.usage(db)}
+
+
+@router.put("/admin/llm")
+def llm_put(request: Request, data: dict = Body(...), db: Session = DB, user=security.need("admin.settings")):
+    try:
+        llm.save(db, data)
+    except llm.LLMError as e:
+        raise HTTPException(400, str(e))
+    # the key itself is never written to the audit trail
+    security.audit(db, user, "llm.configure", "setting", None, None, {"provider": data.get("provider"), "model": data.get("model"),
+                                                                    "key_changed": bool(data.get("api_key") or data.get("clear_key"))}, request)
+    db.commit()
+    return llm.public(db)
+
+
+@router.post("/admin/llm/test")
+def llm_test(db: Session = DB, user=security.need("admin.settings")):
+    res = llm.test(db)
+    security.audit(db, user, "llm.test", "setting", None, None, {"ok": res.get("ok"), "model": res.get("model")})
+    db.commit()
+    return res
+
+
+@router.get("/admin/llm/models")
+def llm_models(db: Session = DB, user=security.need("admin.settings")):
+    try:
+        return llm.list_models(db)
+    except llm.LLMError as e:
+        raise HTTPException(400, str(e))

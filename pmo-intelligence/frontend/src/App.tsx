@@ -21,6 +21,9 @@ const Admin = pick("misc", "Admin"), Copilot = pick("misc", "Copilot"), Lessons 
 const WARM: Record<string, keyof typeof load> = { "/": "dashboard", "/strategy": "portfolio", "/portfolios": "portfolio", "/programs": "portfolio", "/projects": "portfolio", "/initiation": "initiation",
   "/planning": "schedule", "/scheduling": "schedule", "/risks": "risks", "/financial": "finance", "/resources": "people", "/documents": "knowledge", "/knowledge": "knowledge",
   "/governance": "govern", "/automation": "govern", "/reports": "reports", "/copilot": "misc", "/lessons": "misc", "/admin": "misc" };
+const MOD: Record<string, string> = { "/": "dashboard", "/strategy": "strategy", "/portfolios": "portfolios", "/programs": "programs", "/projects": "projects", "/initiation": "initiation",
+  "/planning": "planning", "/scheduling": "scheduling", "/risks": "risks", "/financial": "financial", "/resources": "resources", "/documents": "documents", "/knowledge": "knowledge",
+  "/governance": "governance", "/automation": "automation", "/reports": "reports", "/copilot": "copilot", "/lessons": "lessons", "/admin": "admin" };
 const warm = (to: string) => { const k = WARM[to]; if (k) load[k]().catch(() => {}); };
 export const APP_NAME = "AI-Powered PMO Platform";
 
@@ -36,7 +39,7 @@ function Login() {
   const submit = async (creds = v) => { setBusy(true); setErr("");
     try { const r = await api.post("/auth/login", creds); if (r.mfa_required) setMfa(true); else { setToken(r.token); setUser(r.user); } }
     catch (e: any) { setErr(e.message === "NETWORK" ? T("تعذر الاتصال بالخادم.", "Cannot reach the server.") : e.status === 401 ? T("البريد الإلكتروني أو كلمة المرور غير صحيحة.", "Email or password is incorrect.") : e.message); } finally { setBusy(false); } };
-  const demo: [string, string, string][] = [["director", "مدير مكتب إدارة المشاريع", "PMO Director"], ["pm1", "مدير مشروع", "Project Manager"], ["finance", "المراقب المالي", "Financial Controller"], ["member", "عضو فريق", "Team Member"], ["viewer", "مطّلع تنفيذي", "Executive Viewer"], ["admin", "مدير النظام", "Super Administrator"]];
+  const demo: [string, string, string][] = [["admin", "مدير النظام", "System Administrator"], ["director", "مدير مكتب إدارة المشاريع", "PMO Director"], ["pm1", "مدير المشروع", "Project Manager"], ["member", "عضو فريق عمل", "Team Member"], ["executive", "مسؤول تنفيذي", "Executive"]];
   return <div className="login"><div className="login-card">
     <div className="row" style={{ justifyContent: "center", gap: 10 }}><Mark size={30} /><h1 className="ltr" style={{ fontSize: "1.25rem" }}>{APP_NAME}</h1></div>
     <form className="login-box" onSubmit={e => { e.preventDefault(); submit(); }}>
@@ -108,7 +111,7 @@ function Bell_() {
 }
 
 export default function App() {
-  const { T, N, user, setUser, lang, setLang, theme, setTheme, can } = useApp();
+  const { T, N, user, setUser, lang, setLang, theme, setTheme, can, mod } = useApp();
   const [boot, setBoot] = useState(hasToken());
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(() => store.get("pmo_menu") !== "folded");
@@ -118,6 +121,12 @@ export default function App() {
   useEffect(() => { setOpen(false); window.scrollTo(0, 0); }, [loc.pathname]);
   if (boot) return <Loading />;
   if (!user) return <Login />;
+  const seg = "/" + (loc.pathname.split("/")[1] || "");
+  const here = MOD[seg];
+  if (here && !mod(here)) {
+    const first = Object.keys(MOD).find(k => mod(MOD[k]));
+    return first && first !== seg ? <Navigate to={first} replace /> : <div className="page"><div className="note warning">{T("لم تُفعَّل أي شاشة لنوع حسابك. راجع مدير النظام.", "No screen is enabled for your account type. Contact the system administrator.")}</div></div>;
+  }
   const P = (title: [string, string], sub: [string, string], render: (pid: number) => ReactNode) => <Picker title={title} sub={sub}>{pid => render(pid!)}</Picker>;
   const nav: [string, [string, string], [string, string, string, any, boolean?][]][] = [
     ["overview", ["الصورة العامة", "Overview"], [["/", "لوحة القيادة التنفيذية", "Executive Dashboard", Gauge], ["/strategy", "المواءمة الاستراتيجية", "Strategic Alignment", Target, can("portfolio.read")], ["/portfolios", "إدارة المحافظ", "Portfolio Management", Briefcase, can("portfolio.read")],
@@ -131,14 +140,14 @@ export default function App() {
     {open && <div className="scrim" onClick={() => setOpen(false)} />}
     <nav className={`rail ${open ? "open" : ""}`} aria-label={T("القائمة الرئيسية", "Main menu")}>
       <Link to="/" className="brand" style={{ color: "inherit", textDecoration: "none" }}><Mark /><div><b>{APP_NAME}</b></div></Link>
-      <div className="nav">{nav.map(([k, title, items]) => <div key={k}><h5>{T(...title)}</h5>{items.filter(i => i[4] !== false).map(([to, a, e, I]) => <NavLink key={to} to={to} end={to === "/"} onPointerEnter={() => warm(to)} onFocus={() => warm(to)} title={T(a, e)}><I /><span>{T(a, e)}</span></NavLink>)}</div>)}</div>
+      <div className="nav">{nav.map(([k, title, items]) => <div key={k}><h5>{T(...title)}</h5>{items.filter(i => i[4] !== false && mod(MOD[i[0]])).map(([to, a, e, I]) => <NavLink key={to} to={to} end={to === "/"} onPointerEnter={() => warm(to)} onFocus={() => warm(to)} title={T(a, e)}><I /><span>{T(a, e)}</span></NavLink>)}</div>)}</div>
     </nav>
     <div className="main">
       <header className="top no-print"><a href="#content" className="btn ghost sm" style={{ position: "absolute", insetInlineStart: -9999 }} onFocus={e => (e.currentTarget.style.insetInlineStart = "8px")} onBlur={e => (e.currentTarget.style.insetInlineStart = "-9999px")}>{T("انتقل إلى المحتوى", "Skip to content")}</a>
         <button className="btn ghost icon" onClick={() => { if (window.matchMedia("(max-width: 960px)").matches) setOpen(true); else { store.set("pmo_menu", pinned ? "folded" : null); setPinned(!pinned); } }}
           aria-label={T("القائمة", "Menu")} aria-pressed={pinned} title={pinned ? T("اطوِ القائمة", "Collapse menu") : T("ثبّت القائمة مفتوحة", "Keep menu open")}><Menu /></button>
         <GlobalSearch />
-        {can("initiation.use") || can("project.write") ? <button className="btn create" onClick={() => go(can("initiation.use") ? "/initiation" : "/projects")}><Plus />{T("إنشاء", "Create")}</button> : null}
+        {(can("initiation.use") && mod("initiation")) || (can("project.write") && mod("projects")) ? <button className="btn create" onClick={() => go(can("initiation.use") && mod("initiation") ? "/initiation" : "/projects")}><Plus />{T("إنشاء", "Create")}</button> : null}
         <span className="grow" />
         <button className="btn ghost sm" onClick={() => setLang(lang === "ar" ? "en" : "ar")}><Languages /><span lang={lang === "ar" ? "en" : "ar"}>{lang === "ar" ? "English" : "العربية"}</span></button>
         <button className="btn ghost icon" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? T("الوضع الفاتح", "Light mode") : T("الوضع الداكن", "Dark mode")}>{theme === "dark" ? <Sun /> : <Moon />}</button>

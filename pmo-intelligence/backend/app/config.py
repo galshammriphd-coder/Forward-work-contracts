@@ -12,8 +12,6 @@ TOKEN_TTL_MINUTES = int(os.environ.get("PMO_TOKEN_TTL_MINUTES", "480"))
 MAX_UPLOAD_MB = int(os.environ.get("PMO_MAX_UPLOAD_MB", "40"))
 SEED_DEMO = os.environ.get("PMO_SEED_DEMO", "1") == "1"
 SCHEDULER_ENABLED = os.environ.get("PMO_SCHEDULER", "1") == "1"
-# Key for an optional LLM endpoint. Unused unless Settings > AI selects an endpoint.
-LLM_API_KEY = os.environ.get("PMO_LLM_API_KEY", "")
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".txt", ".md", ".csv"}
 
 DEFAULT_SETTINGS = {
@@ -21,10 +19,10 @@ DEFAULT_SETTINGS = {
             "numerals": "latn", "calendar": "gregory"},
     "risk_thresholds": {"low": 4, "moderate": 9, "high": 14},  # upper bounds; above "high" = critical
     "work_calendar": {"weekend": [4, 5], "holidays": []},  # Python weekday(): Fri=4, Sat=5
-    # LLM: "local" = built-in extractive engine. "endpoint" = any OpenAI-compatible chat API
-    # (Ollama, vLLM, LM Studio on-premises, or a cloud service once the organisation consents).
-    "ai": {"mode": "local", "endpoint_url": "", "endpoint_model": "", "endpoint_is_external": True,
-           "external_consent": False, "allow_confidential_external": False, "embedding_model": "local-hash-v1"},
+    "ai": {"embedding_model": "local-hash-v1"},
+    # the language model the system administrator connected (provider "none" = built-in rule engine only);
+    # the API key itself is stored separately, encrypted, and never leaves the server
+    "llm": {"provider": "none", "model": "", "base_url": "", "allow_confidential": False},
     # days to keep; 0 = keep for ever. The audit trail is never purged automatically.
     "retention": {"notifications_days": 180, "automation_runs_days": 365, "resolved_alerts_days": 365},
 }

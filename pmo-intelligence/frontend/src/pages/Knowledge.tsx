@@ -41,7 +41,7 @@ export function Answer({ msg, title }: { msg: any; title?: string }) {
   };
   return <div className="msg">
     {(msg.blocks || []).map((b: any, i: number) => <div key={i} className={`blk ${b.kind}`}>
-      <span className="small muted">{T(...(KIND[b.kind] || ["", ""]))}</span>
+      <span className="small muted">{T(...(KIND[b.kind] || ["", ""]))}{b.by === "llm" ? <span className="src ai" style={{ marginInlineStart: 6 }}>{T("صاغها النموذج اللغوي وتحققت منها القواعد", "Written by the model, verified by rules")}</span> : null}</span>
       <pre dir="auto">{b.text}</pre>
       {b.table && <div className="tbl-wrap"><table className="tbl"><thead><tr>{b.table.head.map((h: string, j: number) => <th key={j}>{h}</th>)}</tr></thead>
         <tbody>{b.table.rows.map((r: any[], j: number) => <tr key={j}>{r.map((c, k) => <td key={k} dir="auto">{c === null ? "—" : String(c)}</td>)}</tr>)}</tbody></table></div>}

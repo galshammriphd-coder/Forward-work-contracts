@@ -21,7 +21,6 @@ services:
       DATABASE_URL: postgresql+psycopg://pmo:${POSTGRES_PASSWORD}@db:5432/pmo
       PMO_SECRET_KEY: ${PMO_SECRET_KEY:?set PMO_SECRET_KEY in .env (python -c "import secrets;print(secrets.token_urlsafe(48))")}
       PMO_SEED_DEMO: ${PMO_SEED_DEMO:-1}      # 0 = start empty (production)
-      PMO_LLM_API_KEY: ${PMO_LLM_API_KEY:-}   # only used if Settings > AI selects an endpoint
     volumes: [documents:/data]
 volumes:
   pgdata:

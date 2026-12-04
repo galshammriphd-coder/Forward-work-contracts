@@ -9,7 +9,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import config, models as m, security
-from ..ai import charter, generators
+from ..ai import charter, generators, llm, llm_tasks
+from ..engines.scheduling import ScheduleError
 from ..rag import parsers
 from . import core, knowledge
 
@@ -29,7 +30,14 @@ def start(db: Session, user: m.User, filename: str, data: bytes) -> m.Initiation
     segs = parsers.parse(path, filename)  # ParseError propagates with a clear message
     if not segs:
         raise parsers.ParseError("No readable text was found in this file.")
-    s.draft = charter.analyze(segs, s.filename)
+    draft = charter.analyze(segs, s.filename)      # rule engine: always runs, and is the check on the model
+    draft["engine"] = {"mode": "rules"}
+    if llm.is_on(db):
+        try:
+            draft = llm_tasks.charter_extract(db, segs, s.filename, draft, user.id)
+        except llm.LLMError as e:
+            draft["engine"] = {"mode": "rules", "llm_error": str(e)}
+    s.draft = draft
     s.language = s.draft["language"]
     security.audit(db, user, "initiation.upload", "initiation_session", s.id, None, {"file": s.filename})
     from . import automation
@@ -42,11 +50,26 @@ def _touch(s: m.InitiationSession, draft: dict):
     s.draft = dict(draft)  # reassign so the JSON column is marked dirty
 
 
+def _with_model(db, d, step, fn, fallback):
+    """Run the model task; on any model or validation failure fall back to the rule engine and say so."""
+    by = d.setdefault("generated_by", {})
+    if llm.is_on(db):
+        try:
+            out = fn()
+            by[step] = {"mode": "llm", "model": llm.public(db)["model"]}
+            return out
+        except (llm.LLMError, ScheduleError, KeyError, ValueError, TypeError) as e:
+            by[step] = {"mode": "rules", "llm_error": str(e)[:300]}
+            return fallback()
+    by[step] = {"mode": "rules"}
+    return fallback()
+
+
 def generate(db: Session, s: m.InitiationSession, step: str) -> m.InitiationSession:
     d = dict(s.draft)
     cal = core.calendar(db)
     if step == "wbs":
-        out = generators.generate_wbs(d, cal)
+        out = _with_model(db, d, "wbs", lambda: llm_tasks.wbs_generate(db, d, cal, s.user_id), lambda: generators.generate_wbs(d, cal))
         d.update(phases=out["phases"], wbs=out["wbs"], activities=out["activities"], wbs_assumptions=out["assumptions"])
         d.pop("schedule", None)
     elif step == "schedule":
@@ -56,9 +79,11 @@ def generate(db: Session, s: m.InitiationSession, step: str) -> m.InitiationSess
         d["activities"], d["milestones"] = out["activities"], out["milestones"]
         d["schedule"] = {k: out[k] for k in ("finish", "duration_days", "critical_path", "warnings", "start")}
     elif step == "risks":
-        d["risks"] = generators.generate_risks(d, core.get_settings(db)["risk_thresholds"])
+        th = core.get_settings(db)["risk_thresholds"]
+        d["risks"] = _with_model(db, d, "risks", lambda: llm_tasks.risks_generate(db, d, cal, th, s.user_id), lambda: generators.generate_risks(d, th))
     elif step == "documents":
-        d["documents"] = generators.generate_documents(d)
+        notes = _with_model(db, d, "documents", lambda: llm_tasks.document_narratives(db, d, cal, s.user_id), lambda: {})
+        d["documents"] = generators.generate_documents(d, notes)
     else:
         raise ValueError(f"Unknown step {step}")
     s.status = "generated"

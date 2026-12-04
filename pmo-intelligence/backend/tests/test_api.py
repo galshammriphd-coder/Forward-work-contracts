@@ -139,8 +139,8 @@ def test_workflow_approval_chain(client, auth):
     assert client.post(f"/api/approvals/{first['id']}/decide", headers=h, json={"approve": True, "note": "ok"}).status_code == 200
     assert client.get(f"/api/projects/{p['id']}", headers=h).json()["stage"] == "charter"
     second = mine()[0]
-    assert second["step_index"] == 1 and second["approver_role"] == "portfolio_manager"
-    client.post(f"/api/approvals/{second['id']}/decide", headers=auth("portfolio"), json={"approve": True})
+    assert second["step_index"] == 1 and second["approver_role"] == "executive"
+    client.post(f"/api/approvals/{second['id']}/decide", headers=auth("executive"), json={"approve": True})
     third = mine()[0]
     client.post(f"/api/approvals/{third['id']}/decide", headers=h, json={"approve": False, "note": "plan incomplete"})
     inst = next(i for i in client.get("/api/workflows/instances", headers=h).json() if i["project_id"] == p["id"])
@@ -151,7 +151,7 @@ def test_workflow_approval_chain(client, auth):
 def test_custom_workflow_and_automation_rule(client, auth, pid):
     h = auth()
     wf = client.post("/api/r/workflow_definitions", headers=h, json={"key": "two_step", "name_ar": "مسار مخصص", "name_en": "Custom", "steps": [
-        {"name_ar": "أ", "name_en": "A", "approver_role": "pmo_director"}, {"name_ar": "ب", "name_en": "B", "approver_role": "financial_controller"}]}).json()
+        {"name_ar": "أ", "name_en": "A", "approver_role": "pmo_director"}, {"name_ar": "ب", "name_en": "B", "approver_role": "executive"}]}).json()
     assert client.post(f"/api/projects/{pid('HR-01')}/workflows", headers=h, json={"key": "two_step"}).status_code == 200
     rule = client.post("/api/r/automation_rules", headers=h, json={"name_ar": "قاعدة يدوية", "name_en": "Manual rule", "trigger_type": "manual",
                                                                    "actions": [{"type": "notify", "roles": ["pmo_director"], "message": "تنبيه يدوي"}]}).json()
@@ -165,7 +165,7 @@ def test_custom_workflow_and_automation_rule(client, auth, pid):
 
 
 def test_rbac_and_project_scope(client, auth, pid):
-    member, viewer = auth("member"), auth("viewer")
+    member, viewer = auth("member"), auth("executive")
     visible = {p["code"] for p in client.get("/api/projects", headers=member).json()}
     assert visible == {"DX-01", "DX-02"}                         # only projects the member belongs to
     assert client.get(f"/api/projects/{pid('DX-03')}", headers=member).status_code == 404   # hidden, not "forbidden"
@@ -176,7 +176,7 @@ def test_rbac_and_project_scope(client, auth, pid):
     assert client.post("/api/projects", headers=viewer, json={"name_ar": "x"}).status_code == 403
     assert client.get("/api/audit", headers=viewer).status_code == 403
     assert client.get("/api/admin/users", headers=auth()).status_code == 403            # PMO director is not a user admin
-    assert len(client.get("/api/admin/users", headers=auth("admin")).json()) == 13
+    assert len(client.get("/api/admin/users", headers=auth("admin")).json()) == 7
     pm2 = {p["code"] for p in client.get("/api/projects", headers=auth("pm2")).json()}
     assert "DX-02" not in pm2 and "DX-03" in pm2
     assert client.get("/api/dashboard", headers=auth("pm2")).json()["kpis"]["total"] == len(pm2)
@@ -196,13 +196,13 @@ def test_user_admin_and_session_revocation(client, auth):
 
 def test_mfa_totp(client):
     from app import security
-    tok = client.post("/api/auth/login", json={"email": "auditor@pmo.local", "password": DEMO_PASSWORD}).json()["token"]
+    tok = client.post("/api/auth/login", json={"email": "member2@pmo.local", "password": DEMO_PASSWORD}).json()["token"]
     h = {"Authorization": f"Bearer {tok}"}
     secret = client.post("/api/auth/mfa/setup", headers=h).json()["secret"]
     assert client.post("/api/auth/mfa/enable", headers=h, json={"code": "000000"}).status_code == 400
     assert client.post("/api/auth/mfa/enable", headers=h, json={"code": security.totp(secret)}).json()["mfa_enabled"]
-    assert client.post("/api/auth/login", json={"email": "auditor@pmo.local", "password": DEMO_PASSWORD}).json() == {"mfa_required": True}
-    ok = client.post("/api/auth/login", json={"email": "auditor@pmo.local", "password": DEMO_PASSWORD, "code": security.totp(secret)})
+    assert client.post("/api/auth/login", json={"email": "member2@pmo.local", "password": DEMO_PASSWORD}).json() == {"mfa_required": True}
+    ok = client.post("/api/auth/login", json={"email": "member2@pmo.local", "password": DEMO_PASSWORD, "code": security.totp(secret)})
     assert ok.status_code == 200
     client.post("/api/auth/mfa/enable", headers=h, json={"disable": True})
 
@@ -212,12 +212,12 @@ def test_audit_trail_records_sensitive_operations(client, auth, pid):
     r = client.post("/api/r/issues", headers=h, json={"project_id": pid("DM-01"), "title": "مشكلة للتدقيق"}).json()
     client.patch(f"/api/r/issues/{r['id']}", headers=h, json={"severity": "high"})
     client.delete(f"/api/r/issues/{r['id']}", headers=h)
-    log = client.get("/api/audit?limit=50", headers=auth("auditor")).json()
+    log = client.get("/api/audit?limit=50", headers=auth("director")).json()
     actions = [a["action"] for a in log if a["entity_id"] == r["id"] and a["entity_type"] == "issues"]
     assert actions == ["issues.delete", "issues.update", "issues.create"]
     upd = next(a for a in log if a["action"] == "issues.update" and a["entity_id"] == r["id"])
     assert upd["detail"]["changes"]["severity"] == ["medium", "high"] and upd["user_email"] == "director@pmo.local"
-    assert any(a["action"] == "auth.login_failed" for a in client.get("/api/audit?action=login_failed", headers=auth("auditor")).json())
+    assert any(a["action"] == "auth.login_failed" for a in client.get("/api/audit?action=login_failed", headers=auth("director")).json())
 
 
 def test_raci_resources_stakeholders(client, auth, pid):
@@ -380,12 +380,13 @@ def test_token_in_url_is_not_accepted(client, auth):
     assert client.get(f"/api/dashboard?token={token}").status_code == 401
 
 
-def test_login_throttling_after_repeated_failures(client):
+def test_login_throttling_after_repeated_failures(client, auth):
+    client.post("/api/admin/users", headers=auth("admin"), json={"email": "locked@pmo.local", "name_en": "Lock", "role_key": "team_member", "password": "Passw0rd!x"})
     for _ in range(8):
-        assert client.post("/api/auth/login", json={"email": "viewer@pmo.local", "password": "nope"}).status_code == 401
-    r = client.post("/api/auth/login", json={"email": "viewer@pmo.local", "password": "Pmo@2026!"})
+        assert client.post("/api/auth/login", json={"email": "locked@pmo.local", "password": "nope"}).status_code == 401
+    r = client.post("/api/auth/login", json={"email": "locked@pmo.local", "password": "Passw0rd!x"})
     assert r.status_code == 429            # even the right password waits out the lock
-    assert client.post("/api/auth/login", json={"email": "risk@pmo.local", "password": "Pmo@2026!"}).status_code == 200
+    assert client.post("/api/auth/login", json={"email": "pm2@pmo.local", "password": "Pmo@2026!"}).status_code == 200
 
 
 def test_retention_purge_and_webhook_validation(client, auth):
