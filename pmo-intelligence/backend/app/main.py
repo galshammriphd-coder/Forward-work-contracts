@@ -64,7 +64,10 @@ async def lifespan(app: FastAPI):
     stop.set()
 
 
-app = FastAPI(title="AI-Powered PMO Platform", version="1.0.0", lifespan=lifespan)
+# FastAPI's built-in OpenTelemetry hook is switched off: the platform exports no telemetry, and the hook
+# crashes every request when the installed opentelemetry-api is newer than the FastAPI release expects.
+app = FastAPI(title="AI-Powered PMO Platform", version="1.0.0", lifespan=lifespan,
+              telemetry={"tracing": False, "metrics": False, "logs": False})
 app.include_router(api.router)
 app.include_router(api_crud.router)
 
