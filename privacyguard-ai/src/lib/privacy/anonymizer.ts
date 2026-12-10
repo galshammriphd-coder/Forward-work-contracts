@@ -1,4 +1,4 @@
-import { detectCustomTerms, makeContext, RULE_DETECTORS } from './detectors';
+import { detectCustomTerms, detectLiteralTerms, makeContext, RULE_DETECTORS } from './detectors';
 import { detectArabicNames, detectEnglishNames, detectNameComponents } from './names';
 import { TOKEN_PATTERN, TokenVault } from './tokenVault';
 import { DEFAULT_ENABLED_TYPES, type AppliedDetection, type Detection, type EntityType } from './types';
@@ -153,4 +153,17 @@ export function anonymizeSelection(text: string, selection: string, vault: Token
   if (value.length < 1 || /[[\]]/.test(value)) return text;
   const token = vault.tokenFor(type, value);
   return text.split(value).join(token);
+}
+
+/**
+ * يطبّق عناصر اقترحها كاشف خارجي (النموذج اللغوي) على نص مجهّل مسبقاً:
+ * كل ورود حرفي للعنصر يُستبدل برمز من القاموس نفسه. الرموز الموجودة لا تُمسّ.
+ */
+export function applySuggestedEntities(
+  text: string,
+  items: { text: string; type: EntityType }[],
+  options: AnonymizeOptions,
+): AnonymizeResult {
+  const enabledTypes = [...new Set<EntityType>([...(options.enabledTypes ?? DEFAULT_ENABLED_TYPES), 'CUSTOM'])];
+  return anonymize(text, { ...options, enabledTypes, extraDetections: detectLiteralTerms(text, items) });
 }

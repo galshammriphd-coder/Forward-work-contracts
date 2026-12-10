@@ -276,6 +276,15 @@ export function detectCustomTerms(text: string, terms: string[]): Detection[] {
   return out;
 }
 
+/** كل مواضع ورود عناصر محددة حرفياً (مثل ما يقترحه النموذج اللغوي) بأنواعها. */
+export function detectLiteralTerms(text: string, items: { text: string; type: EntityType }[], rule = 'llm'): Detection[] {
+  const out: Detection[] = [];
+  for (const item of items) {
+    for (const d of detectCustomTerms(text, [item.text])) out.push({ ...d, type: item.type, confidence: 'medium', rule });
+  }
+  return out;
+}
+
 export const RULE_DETECTORS: Partial<Record<EntityType, RuleDetector>> = {
   NATIONAL_ID: detectSaudiIds,
   IQAMA: detectSaudiIds,

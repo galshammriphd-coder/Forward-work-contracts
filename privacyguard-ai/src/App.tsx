@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Label, Notice, Section, ShieldLogo, Spinner, Stepper, TokenPreview, TypeToggles, VaultTable } from './components/ui';
+import { buildDetectionRequest, parseDetectionResponse } from './lib/openrouter/detect';
 import { buildChatRequest, DEFAULT_MODEL, OpenRouterError, sendChatCompletion, SUGGESTED_MODELS } from './lib/openrouter/client';
 import {
   anonymize,
   anonymizeSelection,
+  applySuggestedEntities,
   DEFAULT_ENABLED_TYPES,
   ENTITY_LABELS,
   findVaultLeaks,
@@ -37,6 +39,20 @@ const CUSTOM_MODEL = '__custom__';
 
 type SendStatus = 'idle' | 'sending' | 'done' | 'error';
 
+type AssistState =
+  | { phase: 'idle' | 'running' | 'no-key' }
+  | { phase: 'done'; tokens: string[] }
+  | { phase: 'failed'; message: string };
+
+function countTokens(text: string): Partial<Record<EntityType, number>> {
+  const counts: Partial<Record<EntityType, number>> = {};
+  for (const m of text.matchAll(/\[([A-Z_]+)_\d{3,}\]/g)) {
+    const type = m[1] as EntityType;
+    if (type in ENTITY_LABELS) counts[type] = (counts[type] ?? 0) + 1;
+  }
+  return counts;
+}
+
 export default function App() {
   // ── الإعدادات (في الذاكرة فقط؛ لا LocalStorage ولا SessionStorage) ──
   const [apiKey, setApiKey] = useState('');
@@ -45,6 +61,8 @@ export default function App() {
   const [customModel, setCustomModel] = useState(SUGGESTED_MODELS.some((m) => m.id === INITIAL_MODEL) ? '' : INITIAL_MODEL);
   const [denyDataCollection, setDenyDataCollection] = useState(false);
   const [autoDestroy, setAutoDestroy] = useState(false);
+  const [llmAssist, setLlmAssist] = useState(true);
+  const [assist, setAssist] = useState<AssistState>({ phase: 'idle' });
 
   // ── المدخلات ──
   const [original, setOriginal] = useState('');
@@ -115,23 +133,58 @@ export default function App() {
     setReport(null);
   }
 
-  function handleAnonymize() {
+  async function handleAnonymize() {
     const vault = vaultRef.current;
     vault.clear();
     setVaultDestroyed(false);
     resetDownstream();
+    setAssist({ phase: 'idle' });
+
+    // ── المرحلة الأولى: اكتشاف محلي بالقواعد (لا اتصال شبكي) ──
     vault.reserveFromText(`${original}\n${instruction}`);
-    const text = anonymize(original, { vault, ...detectionOptions });
+    let text = anonymize(original, { vault, ...detectionOptions }).text;
     // الطلب قد يحتوي أسماء أيضاً؛ يُجهَّل بالقاموس نفسه للحفاظ على الاتساق.
-    const request = anonymize(instruction, { vault, ...detectionOptions });
-    const merged: Partial<Record<EntityType, number>> = { ...text.counts };
-    for (const [type, n] of Object.entries(request.counts) as [EntityType, number][]) merged[type] = (merged[type] ?? 0) + n;
-    setAnonText(text.text);
-    setAnonInstruction(request.text);
-    setCounts(merged);
-    setAnonymized(true);
-    setReviewed(false);
-    setVaultVersion((v) => v + 1);
+    let request = anonymize(instruction, { vault, ...detectionOptions }).text;
+    const publish = () => {
+      setAnonText(text);
+      setAnonInstruction(request);
+      setCounts(countTokens(`${text}\n${request}`));
+      setAnonymized(true);
+      setReviewed(false);
+      setVaultVersion((v) => v + 1);
+    };
+    publish();
+
+    // ── المرحلة الثانية: النموذج اللغوي يفحص النص «بعد» التجهيل المحلي ──
+    if (!llmAssist) return;
+    if (!apiKey.trim() || !model) {
+      setAssist({ phase: 'no-key' });
+      return;
+    }
+    const outgoing = `${request}\n\n${text}`;
+    if (findVaultLeaks(outgoing, vault).length > 0) {
+      setAssist({ phase: 'failed', message: 'أُلغي الفحص بالنموذج لأن النص ما زال يحتوي قيماً من القاموس.' });
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setAssist({ phase: 'running' });
+    try {
+      const before = new Set(vault.entries().map((e) => e.token));
+      const result = await sendChatCompletion({
+        apiKey,
+        signal: controller.signal,
+        body: buildDetectionRequest({ model, anonymizedText: outgoing, enabledTypes: detectionOptions.enabledTypes, denyDataCollection }),
+      });
+      const suggested = parseDetectionResponse(result.content, outgoing, detectionOptions.enabledTypes);
+      text = applySuggestedEntities(text, suggested, { vault, ...detectionOptions }).text;
+      request = applySuggestedEntities(request, suggested, { vault, ...detectionOptions }).text;
+      publish();
+      setAssist({ phase: 'done', tokens: vault.entries().map((e) => e.token).filter((t) => !before.has(t)) });
+    } catch (err) {
+      if (err instanceof OpenRouterError && err.code === 'aborted') setAssist({ phase: 'idle' });
+      else setAssist({ phase: 'failed', message: err instanceof OpenRouterError ? err.message : 'حدث خطأ غير متوقع أثناء الفحص بالنموذج.' });
+    }
   }
 
   function handleAnonymizeSelection() {
@@ -140,8 +193,11 @@ export default function App() {
     const selection = anonText.slice(el.selectionStart, el.selectionEnd);
     if (!selection.trim()) return;
     const vault = vaultRef.current;
-    setAnonText(anonymizeSelection(anonText, selection, vault));
-    setAnonInstruction(anonymizeSelection(anonInstruction, selection, vault));
+    const nextText = anonymizeSelection(anonText, selection, vault);
+    const nextInstruction = anonymizeSelection(anonInstruction, selection, vault);
+    setAnonText(nextText);
+    setAnonInstruction(nextInstruction);
+    setCounts(countTokens(`${nextText}\n${nextInstruction}`));
     setReviewed(false);
     setVaultVersion((v) => v + 1);
   }
@@ -219,6 +275,7 @@ export default function App() {
     setShowVault(false);
     setVaultDestroyed(false);
     setStatus('idle');
+    setAssist({ phase: 'idle' });
     setError(null);
     setModelAnswer('');
     setSentTokens([]);
@@ -262,7 +319,8 @@ export default function App() {
 
   const totalDetected = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
   const hasLeaks = residual.leaks.length > 0;
-  const canSend = anonymized && anonText.trim() !== '' && anonInstruction.trim() !== '' && reviewed && !hasLeaks && status !== 'sending' && model !== '';
+  const detecting = assist.phase === 'running';
+  const canSend = !detecting && anonymized && anonText.trim() !== '' && anonInstruction.trim() !== '' && reviewed && !hasLeaks && status !== 'sending' && model !== '';
   const hasAnyData = Boolean(original || instruction || anonText || modelAnswer || finalText || vaultEntries.length);
 
   return (
@@ -418,8 +476,20 @@ export default function App() {
           </div>
         </details>
 
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <button type="button" className="btn-primary" onClick={handleAnonymize} disabled={!original.trim() || !instruction.trim()}>
+        <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-lg border border-line bg-paper/50 px-4 py-3">
+          <input type="checkbox" className="mt-1.5 size-5 accent-accent" checked={llmAssist} onChange={(e) => setLlmAssist(e.target.checked)} />
+          <span>
+            <span className="font-semibold">الاستعانة بالنموذج اللغوي لاكتشاف ما فات القواعد المحلية</span>
+            <span className="block text-sm text-muted">
+              يُجهَّل النص محلياً أولاً، ثم يُرسل <strong className="text-ink">النص بعد التجهيل المحلي</strong> (لا النص الأصلي) إلى النموذج ليدلّ على ما بقي من
+              بيانات حساسة، فتُستبدل برموز. ما لم تلتقطه القواعد المحلية يراه النموذج في هذه الخطوة قبل مراجعتك.
+            </span>
+          </span>
+        </label>
+
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button type="button" className="btn-primary" onClick={handleAnonymize} disabled={!original.trim() || !instruction.trim() || detecting}>
+            {detecting && <Spinner />}
             تجهيل البيانات
           </button>
           <button
@@ -459,6 +529,44 @@ export default function App() {
               ))}
             </div>
 
+            {assist.phase === 'running' && (
+              <Notice tone="info" role="status">
+                <span className="flex items-center gap-2">
+                  <Spinner /> اكتمل التجهيل المحلي. النموذج اللغوي يفحص النص المجهّل بحثاً عن بيانات لم تُكتشف…
+                  <button type="button" className="font-semibold underline" onClick={() => abortRef.current?.abort()}>
+                    إلغاء
+                  </button>
+                </span>
+              </Notice>
+            )}
+            {assist.phase === 'done' && (
+              <Notice tone="ok" role="status">
+                {assist.tokens.length === 0 ? (
+                  'فحص النموذج اللغوي النص المجهّل ولم يجد بيانات إضافية. تبقى مراجعتك لازمة.'
+                ) : (
+                  <>
+                    اكتشف النموذج اللغوي {assist.tokens.length} عنصراً إضافياً فاتت القواعد المحلية وجُهّلت:{' '}
+                    {assist.tokens.slice(0, 20).map((t) => (
+                      <bdi key={t} dir="ltr" className="token-chip me-1">
+                        {t}
+                      </bdi>
+                    ))}
+                    <span className="block">تحقق منها في قاموس الاسترجاع؛ النموذج قد يخطئ بالزيادة أو النقص.</span>
+                  </>
+                )}
+              </Notice>
+            )}
+            {assist.phase === 'no-key' && (
+              <Notice tone="warn" role="status">
+                جرى التجهيل بالقواعد المحلية فقط، لأن الفحص بالنموذج اللغوي يحتاج مفتاح OpenRouter. أدخل المفتاح ثم اضغط «تجهيل البيانات» من جديد.
+              </Notice>
+            )}
+            {assist.phase === 'failed' && (
+              <Notice tone="warn" role="alert" title="تعذّر الفحص بالنموذج اللغوي — النتيجة من القواعد المحلية فقط">
+                <p>{assist.message}</p>
+              </Notice>
+            )}
+
             {totalDetected === 0 && (
               <Notice tone="warn" role="status">
                 لم يعثر الكاشف على بيانات حساسة. هذا لا يعني خلو النص منها؛ افحصه بعناية قبل الإرسال.
@@ -471,7 +579,7 @@ export default function App() {
                   النص المجهّل <span className="text-xs font-normal text-muted">(قابل للتحرير)</span>
                 </label>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className="btn-secondary min-h-9 px-3 text-sm" onClick={handleAnonymizeSelection} title="حدّد نصاً داخل المربع ثم اضغط">
+                  <button type="button" className="btn-secondary min-h-9 px-3 text-sm" onClick={handleAnonymizeSelection} disabled={detecting} title="حدّد نصاً داخل المربع ثم اضغط">
                     تجهيل النص المحدد
                   </button>
                   <button type="button" className="btn-secondary min-h-9 px-3 text-sm" onClick={() => setShowPreview((s) => !s)} aria-pressed={showPreview}>
@@ -484,6 +592,7 @@ export default function App() {
                 ref={anonRef}
                 dir="auto"
                 className="textarea min-h-56"
+                readOnly={detecting}
                 value={anonText}
                 onChange={(e) => {
                   setAnonText(e.target.value);
@@ -507,6 +616,7 @@ export default function App() {
                 id="anon-instruction"
                 dir="auto"
                 className="field min-h-20 resize-y leading-8"
+                readOnly={detecting}
                 value={anonInstruction}
                 onChange={(e) => {
                   setAnonInstruction(e.target.value);

@@ -37,6 +37,7 @@ export interface ChatRequestBody {
   model: string;
   messages: ChatMessage[];
   temperature: number;
+  response_format?: { type: 'json_object' };
   provider?: { data_collection: 'deny' };
 }
 
