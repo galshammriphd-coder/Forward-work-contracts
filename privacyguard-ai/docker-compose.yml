@@ -1,0 +1,13 @@
+services:
+  privacyguard:
+    build: .
+    image: privacyguard-ai:latest
+    ports:
+      # يُربط بالجهاز المحلي فقط. للنشر العام ضع التطبيق خلف وكيل عكسي يوفّر HTTPS.
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    restart: unless-stopped

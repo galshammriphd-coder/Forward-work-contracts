@@ -1,0 +1,103 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
+
+  --color-paper: #f5f3ee;
+  --color-surface: #fffefb;
+  --color-line: #e2ded3;
+  --color-ink: #14292a;
+  --color-muted: #5b6b69;
+  --color-brand: #0f3d3e;
+  --color-brand-soft: #e3efec;
+  --color-accent: #0e7c66;
+  --color-accent-strong: #0a5f4e;
+  --color-mint: #7fe0c3;
+  --color-warn: #8a5a00;
+  --color-warn-soft: #fdf3d8;
+  --color-danger: #a3271d;
+  --color-danger-soft: #fbe9e6;
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    line-height: 1.8;
+    letter-spacing: normal;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    min-height: 100dvh;
+  }
+
+  h1,
+  h2,
+  h3 {
+    line-height: 1.4;
+  }
+
+  textarea,
+  input,
+  select,
+  button {
+    font: inherit;
+    letter-spacing: normal;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-mint);
+    color: var(--color-brand);
+  }
+}
+
+@utility field {
+  @apply w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-ink placeholder:text-muted/70 transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25;
+}
+
+@utility textarea {
+  @apply w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-ink placeholder:text-muted/70 transition-colors focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 min-h-44 resize-y leading-8;
+}
+
+@utility btn-primary {
+  @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg px-5 py-2 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 bg-accent text-white hover:bg-accent-strong;
+}
+
+@utility btn-secondary {
+  @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg px-5 py-2 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 border border-line bg-white text-ink hover:border-accent hover:text-accent-strong;
+}
+
+@utility btn-danger {
+  @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg px-5 py-2 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 border border-danger/30 bg-white text-danger hover:bg-danger-soft;
+}
+
+@utility token-chip {
+  @apply rounded bg-brand-soft px-1 py-0.5 font-mono text-[0.82em] text-accent-strong ring-1 ring-accent/25;
+}
+
+@keyframes spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spinner {
+  animation: spin-slow 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
+  * {
+    transition: none !important;
+  }
+}
