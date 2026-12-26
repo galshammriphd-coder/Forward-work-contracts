@@ -750,6 +750,43 @@ def init_patch(sid: int, data: dict = Body(...), db: Session = DB, user=security
     return _sess_out(s)
 
 
+def _init_do(db, s, fn):
+    if s.status == "activated":
+        raise HTTPException(400, "This session has already created a project")
+    try:
+        fn()
+    except (ValueError, KeyError) as e:
+        db.rollback()
+        raise HTTPException(400, str(e))
+    db.commit()
+    return _sess_out(s)
+
+
+@router.post("/initiation/{sid}/assess")
+def init_assess(sid: int, data: dict = Body(default={}), db: Session = DB, user=security.need("initiation.use")):
+    """Re-assess the charter, optionally with other evaluation criteria (project type, size, element weights)."""
+    s = _session(db, user, sid)
+    return _init_do(db, s, lambda: initiation.reassess(db, s, data.get("project_type"), data.get("size"), data.get("weights")))
+
+
+@router.post("/initiation/{sid}/gaps/{gid}/generate")
+def init_gap_generate(sid: int, gid: str, data: dict = Body(default={}), db: Session = DB, user=security.need("initiation.use")):
+    s = _session(db, user, sid)
+    return _init_do(db, s, lambda: initiation.gap_generate(db, s, gid, str(data.get("instructions") or "")))
+
+
+@router.post("/initiation/{sid}/gaps/{gid}/decide")
+def init_gap_decide(sid: int, gid: str, data: dict = Body(...), db: Session = DB, user=security.need("initiation.use")):
+    s = _session(db, user, sid)
+    return _init_do(db, s, lambda: initiation.gap_decide(db, s, user, gid, str(data.get("action") or ""), str(data.get("text") or "")))
+
+
+@router.post("/initiation/{sid}/risk-review/{cid}")
+def init_risk_change(sid: int, cid: str, data: dict = Body(...), db: Session = DB, user=security.need("initiation.use")):
+    s = _session(db, user, sid)
+    return _init_do(db, s, lambda: initiation.risk_change(db, s, user, cid, str(data.get("action") or "")))
+
+
 @router.post("/initiation/{sid}/approve")
 def init_approve(sid: int, data: dict = Body(...), db: Session = DB, user=security.need("initiation.use")):
     s = _session(db, user, sid)

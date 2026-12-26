@@ -34,9 +34,17 @@ def reply_for(system: str, user: str) -> str:
                                 "subtasks": [{"name": "draft", "duration_days": 4}, {"name": "final", "duration_days": 6}] if i == 2 else []} for i in range(1, n + 1)]
         return "```json\n" + json.dumps({"phases": [{"name": "Vendor selection", "activities": acts("A", 2)}, {"name": "Build and integrate", "activities": acts("B", 3)}]}) + "\n```"
     if "enterprise risk manager" in system:
-        return json.dumps({"risks": [{"title": f"Model risk {i}", "description": "d", "category": "Financial" if i % 2 else "Administrative", "level": "project",
-                                      "probability": 9 if i == 0 else 3, "impact": 4, "mitigation": "m", "contingency": "c", "trigger": "t",
-                                      "residual_probability": 2, "residual_impact": 3} for i in range(7)]})
+        ids = [a["id"] for a in json.loads(user)["activities"]]
+        base = {"root_cause": "the vendor market is thin", "event": "no compliant bid arrives", "effect": "the award slips", "indicators": ["fewer than three bids"],
+                "impact_financial": 2, "impact_schedule": 4, "impact_operational": 2, "impact_compliance": 1, "why": "single-source market", "strategy": "transfer",
+                "preventive": ["pre-qualify vendors"], "corrective": ["re-issue"], "contingency": "direct award", "owner": "Procurement lead", "success_metrics": ["3+ bids"],
+                "score": 99, "level": "low", "emv": 1}                                           # numbers a model must not supply: ignored
+        return json.dumps({"risks": [
+            {**base, "title": "Model risk A", "category": "procurement", "activity_ids": ids[:2], "probability": 9},
+            {**base, "title": "Model risk B", "category": "nonsense", "activity_ids": [ids[2]], "probability": 2, "impact_compliance": 5},
+            {**base, "title": "Model risk C", "category": "technical", "activity_ids": [ids[3]], "probability": 3},
+            {**base, "title": "Linked to nothing real", "category": "technical", "activity_ids": ["ZZ9"], "probability": 3},
+            {**base, "title": "No cause given", "category": "technical", "activity_ids": [ids[0]], "root_cause": ""}]})
     if "narrative section" in system:
         return json.dumps({"pmp": "The Warehouse Management System is delivered in phases agreed with the Supply Chain Department. " * 3,
                            "quality": "Quality rests on acceptance by warehouse supervisors. Budget is SAR 9,999,999. " * 2})     # invented figure -> must be dropped
@@ -175,9 +183,18 @@ def test_wbs_risks_and_documents_are_model_written_then_checked(client, auth, mo
     assert s["draft"]["schedule"]["finish"] <= "2027-10-15" and s["draft"]["schedule"]["critical_path"]      # dates from the engine, fitted to the charter
     s = client.post(f"/api/initiation/{sid}/generate/risks", headers=h).json()
     risks = s["draft"]["risks"]
-    assert s["draft"]["generated_by"]["risks"]["mode"] == "llm" and sum(r["tag"] == "extracted" for r in risks) == 2 and sum(r["tag"] == "ai" for r in risks) == 7
-    assert all(1 <= r["probability"] <= 5 and r["score"] == r["probability"] * r["impact"] for r in risks)   # 9 was clamped; score computed by the engine
-    assert all(r["residual_score"] <= r["score"] for r in risks) and {"Financial", "Administrative"} <= {r["category"] for r in risks}
+    assert s["draft"]["generated_by"]["risks"]["mode"] == "llm" and sum(r["tag"] == "extracted" for r in risks) == 2
+    model = {r["title"]: r for r in risks if r["by"] == "llm"}
+    assert set(model) == {"Model risk A", "Model risk B", "Model risk C"}                                   # unlinked and cause-less risks were refused
+    a, b_ = model["Model risk A"], model["Model risk B"]
+    assert a["probability"] == 5 and a["impact"] == 4 and a["score"] == 20 and a["level"] == "critical" and len(a["related_activities"]) == 2   # clamped; score = P x worst impact
+    assert b_["impacts"]["compliance"] == 5 and b_["score"] == 10 and b_["level"] == "high" and b_["escalate"]    # 2x5=10 would be "moderate": escalated, not averaged away
+    assert a["description"] == "Because the vendor market is thin, no compliant bid arrives may happen, leading to the award slips."
+    assert a["financial"]["emv"] > 1 and a["residual"]["score"] <= a["score"] and a["strategy"] == "transfer"
+    leafs = {x["key"] for x in s["draft"]["activities"] if not x.get("is_summary")}
+    assert leafs <= {k for r in risks for k in r["related_activities"]} and any(r["by"] == "rules" and r["tag"] == "ai" for r in risks)   # the rest covered by rules
+    ra = s["draft"]["risk_analysis"]
+    assert ra["by"] == "llm" and ra["model"] == "test/model-1" and ra["version"] == 1 and ra["financial"]["emv"] <= ra["financial"]["emv_raw"]
     s = client.post(f"/api/initiation/{sid}/generate/documents", headers=h).json()
     docs = {x["key"]: x for x in s["draft"]["documents"]}
     assert docs["pmp"]["by"] == "llm" and "Supply Chain Department" in docs["pmp"]["content"]
@@ -187,7 +204,7 @@ def test_wbs_risks_and_documents_are_model_written_then_checked(client, auth, mo
     out = client.post(f"/api/initiation/{sid}/activate", headers=h, json={})
     assert out.status_code == 200, out.text
     p = client.get(f"/api/projects/{out.json()['project_id']}", headers=h).json()
-    assert p["counts"]["risks"] == 9 and len(p["phases"]) == 2
+    assert p["counts"]["risks"] == len(risks) and len(p["phases"]) == 2
 
 
 def test_broken_model_output_falls_back_to_rules(client, auth, model):

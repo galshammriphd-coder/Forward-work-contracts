@@ -18,6 +18,8 @@ DEFAULT_SETTINGS = {
     "org": {"name_ar": "الهيئة النموذجية", "name_en": "Model Authority", "currency": "SAR",
             "numerals": "latn", "calendar": "gregory"},
     "risk_thresholds": {"low": 4, "moderate": 9, "high": 14},  # upper bounds; above "high" = critical
+    # an impact at or above `impact` is escalated whatever the score; a residual level above `residual_level` is not acceptable
+    "risk_tolerance": {"impact": 5, "residual_level": "moderate"},
     "work_calendar": {"weekend": [4, 5], "holidays": []},  # Python weekday(): Fri=4, Sat=5
     "ai": {"embedding_model": "local-hash-v1"},
     # the language model the system administrator connected (provider "none" = built-in rule engine only);

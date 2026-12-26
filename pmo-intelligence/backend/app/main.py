@@ -19,7 +19,7 @@ def upgrade_schema():
     """create_all() adds new tables but not new columns; add those here so an existing database keeps working."""
     from sqlalchemy import inspect, text
     insp = inspect(engine)
-    wanted = {"roles": [("modules", "JSON")]}
+    wanted = {"roles": [("modules", "JSON")], "risks": [("details", "JSON")]}
     with engine.begin() as con:
         for table, cols in wanted.items():
             if not insp.has_table(table):

@@ -288,6 +288,7 @@ class Risk(Base):
     residual_score = Column(Integer)
     status = Column(String(20), default="open")  # open|mitigating|closed|occurred
     shared_key = Column(String(60))  # same key on several projects = one shared risk
+    details = Column(JSON)  # the analysed register: cause/event/effect, the four impacts, response plan, financials, residual
     source_tag = Column(String(20), default="user")
     created_at = Column(DateTime, default=now); updated_at = Column(DateTime, default=now)
     activities = relationship("Activity", secondary=risk_activities, lazy="selectin")

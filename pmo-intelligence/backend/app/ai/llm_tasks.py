@@ -418,3 +418,71 @@ def analyst_note(db: Session, question: str, tables: list[dict], lang: str, user
     data = json.dumps({"question": question, "data": tables}, ensure_ascii=False)
     res = llm.complete(db, "copilot", ANALYST_SYSTEM + f"\nWrite in {_lang(lang)}.", data[:12000], max_tokens=800, user_id=user_id)
     return res.text.strip() if res.text.strip() and numbers_grounded(res.text, data) else None
+
+
+# ------------------------------------------------------------------ risk matrix from every activity
+MATRIX_SYSTEM = """You are an enterprise risk manager (ISO 31000, PMBOK). You receive a project brief and the full list of its activities
+(id, name, phase, working days, cost, critical-path flag, float, predecessors, resources, deliverable).
+Analyse EVERY activity on its own - its nature, duration and cost, the resources it needs, what it produces, what it depends on,
+who is responsible, the regulatory and operational setting, and its relation to other activities - and write the risks it carries.
+Go beyond the risks the charter states: infer what could go wrong. Link each risk to every activity it affects (one risk may
+affect several). Every activity id must appear in at least one risk. Do not write two risks that say the same thing.
+Categories (use the key): financial, governance, technical, schedule, people, procurement, legal, quality, operational, cyber, data,
+stakeholder, reputation, strategic, external. Add a "subcategory" of your own that fits this project.
+Scales are 1-5. Rate probability and each impact dimension separately; do NOT compute scores, levels, money or EMV - the platform does.
+Actions must be specific, doable and measurable. "strategy" is one of avoid | mitigate | transfer | accept.
+Schema: {"risks":[{"title":"","category":"","subcategory":"","activity_ids":["A1"],"root_cause":"","event":"","effect":"",
+"indicators":["measurable early-warning sign"],"probability":3,"impact_financial":3,"impact_schedule":3,"impact_operational":2,
+"impact_compliance":1,"why":"one or two sentences justifying these ratings for THIS project","strategy":"mitigate",
+"preventive":["..."],"corrective":["..."],"contingency":"","owner":"role that owns the risk","resources":"what the response needs",
+"success_metrics":["..."]}]}
+"root_cause", "event" and "effect" are clauses that fit the sentence: Because [root_cause], [event] may happen, leading to [effect]."""
+
+
+def risk_matrix_generate(db: Session, d: dict, cal: scheduling.Calendar, thresholds: dict | None, tolerance: dict | None, user_id=None) -> list[dict]:
+    """The model reads every activity and writes the risks; the risk engine verifies the links and computes every number."""
+    from . import risk_matrix as rm
+    plan = rm.Plan(d, thresholds, tolerance)
+    lang = d.get("language", "ar")
+    acts = [{"id": a["key"], "name": a["name"], "phase": plan.phase.get(a["phase"], ""), "days": a["duration_days"], "cost": round(float(a.get("estimated_cost") or 0)),
+             "critical": bool(a.get("is_critical")), "float": int(a.get("total_float") or 0), "after": [x["pred"] for x in a.get("deps", [])],
+             "resources": a.get("required_resources") or "", "deliverable": a.get("deliverable") or "", "owner": a.get("responsible_name") or ""} for a in plan.leaf]
+    brief = {**_brief(d, cal), "stakeholders": [i.get("name") or i["text"] for i in d["lists"].get("stakeholders", [])][:10],
+             "charter_risks": [r["title"] for r in d.get("risks_extracted", [])]}
+    out, n, seen_err = rm._charter_risks(plan, 1), 0, None
+    n = len(out)
+    for start in range(0, len(acts), 40):                       # large plans go in batches so every activity is read
+        batch = acts[start:start + 40]
+        data = llm.complete_json(db, "risk_matrix", MATRIX_SYSTEM + f"\nWrite in {_lang(lang)}.",
+                                 json.dumps({"project": brief, "activities": batch}, ensure_ascii=False), max_tokens=8000, user_id=user_id)
+        ids = {a["id"] for a in batch}
+        for r in data.get("risks") or []:
+            if not isinstance(r, dict) or not str(r.get("title") or "").strip():
+                continue
+            keys = [k for k in dict.fromkeys(str(x) for x in (r.get("activity_ids") or [])) if k in ids]
+            if not keys:
+                continue                                         # a risk tied to no real activity is not accepted
+            cat = r.get("category") if r.get("category") in rm.CATEGORIES else rm._guess_category(str(r.get("title")))
+            cause, event, effect = (str(r.get(k) or "").strip().rstrip(".،,") for k in ("root_cause", "event", "effect"))
+            if not (cause and event and effect):
+                continue
+            n += 1
+            first = min((plan.by[k].get("planned_start") for k in keys if plan.by[k].get("planned_start")), default=None)
+            owner = str(r.get("owner") or "").strip()[:200] or plan.manager
+            row = {"code": f"R-{n:03d}", "driver": None, "manual": True, "category": cat, "category_name": plan.cat(cat), "subcategory": str(r.get("subcategory") or "")[:80],
+                   "title": str(r["title"]).strip()[:280],
+                   "description": (f"بسبب {cause}، قد {event}، مما قد يؤدي إلى {effect}." if lang == "ar" else f"Because {cause}, {event} may happen, leading to {effect}."),
+                   "root_cause": cause[:500], "event": event[:500], "effect": effect[:500], "indicators": [str(x)[:300] for x in (r.get("indicators") or [])][:4],
+                   "related_activities": keys, "phase": plan.by[keys[0]]["phase"], "scope_level": "activity" if len(keys) == 1 else "work_package",
+                   "probability": risk_engine.clamp(r.get("probability") or 3),
+                   "impacts": {"financial": risk_engine.clamp(r.get("impact_financial") or 1), "schedule": risk_engine.clamp(r.get("impact_schedule") or 1),
+                               "operational": risk_engine.clamp(r.get("impact_operational") or 1), "compliance": risk_engine.clamp(r.get("impact_compliance") or 1)},
+                   "model_why": str(r.get("why") or "")[:600], "owner_name": owner, "strategy": r.get("strategy") if r.get("strategy") in rm.STRATEGIES else "mitigate",
+                   "preventive": [str(x)[:400] for x in (r.get("preventive") or [])][:4], "corrective": [str(x)[:400] for x in (r.get("corrective") or [])][:3],
+                   "contingency": str(r.get("contingency") or "")[:600], "action_owner": owner, "resources": str(r.get("resources") or "")[:300],
+                   "treatment_start": None, "treatment_due": first, "success_metrics": [str(x)[:300] for x in (r.get("success_metrics") or [])][:3],
+                   "status": "open", "tag": "ai", "by": "llm", "source": None}
+            out.append(rm.evaluate(plan, row))
+    if sum(1 for r in out if r.get("by") == "llm") < max(3, len(acts) // 8):
+        raise llm.LLMError("The model returned too few usable risks.")
+    return rm.finish(d, plan, out)          # merges duplicates and adds rule-derived risks for any activity the model left out

@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import config, models as m, security
-from ..ai import charter, generators, llm, llm_tasks
+from ..ai import charter, charter_review, generators, llm, llm_tasks, risk_matrix
 from ..engines.scheduling import ScheduleError
 from ..rag import parsers
 from . import core, knowledge
@@ -37,11 +37,125 @@ def start(db: Session, user: m.User, filename: str, data: bytes) -> m.Initiation
             draft = llm_tasks.charter_extract(db, segs, s.filename, draft, user.id)
         except llm.LLMError as e:
             draft["engine"] = {"mode": "rules", "llm_error": str(e)}
+    charter_review.review(db, draft, segs, user_id=user.id)       # completeness of the 15 elements + gaps
     s.draft = draft
     s.language = s.draft["language"]
     security.audit(db, user, "initiation.upload", "initiation_session", s.id, None, {"file": s.filename})
     from . import automation
     automation.emit(db, "charter.uploaded", {"session_id": s.id, "filename": s.filename})
+    db.flush()
+    return s
+
+
+def _risk_cfg(db: Session):
+    st = core.get_settings(db)
+    return st["risk_thresholds"], st.get("risk_tolerance")
+
+
+def _segments(s: m.InitiationSession):
+    return parsers.parse(Path(s.storage_path), s.filename)
+
+
+def reassess(db: Session, s: m.InitiationSession, ptype=None, size=None, custom=None) -> m.InitiationSession:
+    """Re-run the charter assessment (after edits, or with other evaluation criteria)."""
+    d = dict(s.draft)
+    a = d.get("assessment") or {}
+    charter_review.review(db, d, _segments(s), ptype or a.get("project_type"), size or a.get("size"), custom if custom is not None else a.get("custom_weights"), s.user_id)
+    _touch(s, d)
+    db.flush()
+    return s
+
+
+def _gap(d: dict, gid: str) -> dict:
+    g = next((x for x in d.get("gap_items") or [] if x["id"] == gid), None)
+    if not g:
+        raise ValueError("Unknown gap")
+    return g
+
+
+def gap_generate(db: Session, s: m.InitiationSession, gid: str, instructions: str = "") -> m.InitiationSession:
+    """Draft (or redraft, with the user's instructions) the content that would close one gap. Nothing is applied."""
+    d = dict(s.draft)
+    d["gap_items"] = [dict(x) for x in d.get("gap_items") or []]
+    g = _gap(d, gid)
+    if g.get("proposal"):
+        g["history"] = (g.get("history") or []) + [g["proposal"]]
+        g["history"] = g["history"][-5:]
+    g["proposal"] = charter_review.propose(db, d, g, (instructions or "").strip()[:1000], s.user_id)
+    g["decision"] = "open"
+    _touch(s, d)
+    db.flush()
+    return s
+
+
+def gap_decide(db: Session, s: m.InitiationSession, user: m.User, gid: str, action: str, text: str = "") -> m.InitiationSession:
+    """Accept (as proposed, or as edited by the user), reject, or reopen. Accepted content enters the draft tagged AI or user."""
+    d = dict(s.draft)
+    d["gap_items"] = [dict(x) for x in d.get("gap_items") or []]
+    d["profile"], d["lists"] = {k: dict(v) for k, v in d["profile"].items()}, {k: list(v) for k, v in d["lists"].items()}
+    accepted = dict(d.get("accepted_gaps") or {})
+    a = d.get("assessment") or {}
+    rerun = False
+    if action == "reopen":                                   # also undoes an acceptance
+        if gid in accepted:
+            charter_review.undo(d, gid)
+            accepted.pop(gid)
+            rerun = True
+        else:
+            _gap(d, gid)["decision"] = "open"
+    elif action == "reject":
+        _gap(d, gid)["decision"] = "rejected"
+    elif action == "accept":
+        g = _gap(d, gid)
+        lines = (g.get("proposal") or {}).get("lines", [])
+        proposed = "\n".join(l["text"] for l in lines)
+        text = (text or proposed).strip()
+        if not text:
+            raise ValueError("There is no content to accept. Generate or write it first.")
+        edited = text != proposed
+        use = [{"kind": "user", "text": x} for x in text.split("\n") if x.strip()] if edited else lines
+        charter_review.apply(d, g, use, edited)
+        accepted[gid] = {"text": text, "by": user.email, "at": datetime.utcnow().isoformat(timespec="seconds"), "edited": edited,
+                         "source": "user" if edited else (g.get("proposal") or {}).get("by"), "model": None if edited else (g.get("proposal") or {}).get("model"),
+                         "original": g.get("original") or "", "name": g["name"]}
+        security.audit(db, user, "initiation.gap_accept", "initiation_session", s.id, None, {"element": g["element"], "edited": edited})
+        rerun = True
+    else:
+        raise ValueError("Unknown action")
+    d["accepted_gaps"] = accepted
+    if rerun:
+        keep = {x["id"]: x for x in d["gap_items"]}
+        charter_review.review(db, d, _segments(s), a.get("project_type"), a.get("size"), a.get("custom_weights"), s.user_id)
+        for x in d["gap_items"]:
+            if x["id"] in keep:
+                x["history"] = keep[x["id"]].get("history", [])
+        s.approvals = {k: v for k, v in (s.approvals or {}).items() if k != "profile"}     # the data changed: it needs approving again
+    _touch(s, d)
+    db.flush()
+    return s
+
+
+def risk_change(db: Session, s: m.InitiationSession, user: m.User, cid: str, action: str) -> m.InitiationSession:
+    """Apply or dismiss one proposed change to the register (raised when the plan was edited)."""
+    d = dict(s.draft)
+    queue = list(d.get("risk_review") or [])
+    ids = [c["id"] for c in queue] if cid == "all" else [cid]
+    th, tol = _risk_cfg(db)
+    done = 0
+    for c in [c for c in queue if c["id"] in ids]:
+        if action == "apply":
+            d["risks"] = [dict(r) for r in d.get("risks") or []]
+            risk_matrix.apply_change(d, c, th, tol)
+            done += 1
+        queue.remove(c)
+    if not ids or (cid != "all" and cid not in [c["id"] for c in (d.get("risk_review") or [])]):
+        raise ValueError("Unknown change")
+    d["risk_review"] = queue
+    if done:
+        risk_matrix.snapshot(d, datetime.utcnow().strftime("%H:%M"))
+        s.approvals = {k: v for k, v in (s.approvals or {}).items() if k != "risks"}
+        security.audit(db, user, "initiation.risk_change", "initiation_session", s.id, None, {"applied": done})
+    _touch(s, d)
     db.flush()
     return s
 
@@ -79,8 +193,17 @@ def generate(db: Session, s: m.InitiationSession, step: str) -> m.InitiationSess
         d["activities"], d["milestones"] = out["activities"], out["milestones"]
         d["schedule"] = {k: out[k] for k in ("finish", "duration_days", "critical_path", "warnings", "start")}
     elif step == "risks":
-        th = core.get_settings(db)["risk_thresholds"]
-        d["risks"] = _with_model(db, d, "risks", lambda: llm_tasks.risks_generate(db, d, cal, th, s.user_id), lambda: generators.generate_risks(d, th))
+        if not d.get("schedule"):
+            raise ValueError("Generate the schedule first")
+        th, tol = _risk_cfg(db)
+        d["risks"] = _with_model(db, d, "risks", lambda: llm_tasks.risk_matrix_generate(db, d, cal, th, tol, s.user_id), lambda: risk_matrix.generate_by_rules(d, th, tol))
+        g = d["generated_by"]["risks"]
+        prev = d.get("risk_analysis") or {}
+        d["risk_analysis"] = {"by": g["mode"], "model": g.get("model"), "llm_error": g.get("llm_error"), "generated_at": datetime.utcnow().isoformat(timespec="seconds"),
+                              "version": int(prev.get("version") or 0) + 1}
+        d["risk_review"] = []
+        risk_matrix.recalc(d, th, tol)
+        risk_matrix.snapshot(d, f"v{d['risk_analysis']['version']}")
     elif step == "documents":
         notes = _with_model(db, d, "documents", lambda: llm_tasks.document_narratives(db, d, cal, s.user_id), lambda: {})
         d["documents"] = generators.generate_documents(d, notes)
@@ -97,6 +220,7 @@ def generate(db: Session, s: m.InitiationSession, step: str) -> m.InitiationSess
 def update_draft(db: Session, s: m.InitiationSession, patch: dict) -> m.InitiationSession:
     """User edits. Edited profile values are re-tagged 'user'; edited activities trigger a recalculation."""
     d = dict(s.draft)
+    old_acts = [dict(a) for a in d.get("activities") or []]
     for f, v in (patch.get("profile") or {}).items():
         old = d["profile"].get(f) or {}
         if v in (None, ""):
@@ -109,9 +233,20 @@ def update_draft(db: Session, s: m.InitiationSession, patch: dict) -> m.Initiati
             d[key] = patch[key]
     if "lists" in patch:
         d["lists"] = {**d.get("lists", {}), **patch["lists"]}
+    th, tol = _risk_cfg(db)
+    if "risks" in patch and d.get("risks") is not None:
+        risk_matrix.recalc(d, th, tol)              # scores, levels, money and residual values are never taken from the client
     if "activities" in patch and d.get("schedule"):
         _touch(s, d)
-        return generate(db, s, "schedule")
+        generate(db, s, "schedule")
+        if s.draft.get("risks"):                    # the plan changed: say which risks that touches, and wait for the user
+            d = dict(s.draft)
+            fresh = risk_matrix.review_changes(d, old_acts, th, tol)
+            seen = {(c["type"], c.get("risk"), c.get("activity")) for c in fresh}
+            d["risk_review"] = [c for c in (d.get("risk_review") or []) if (c["type"], c.get("risk"), c.get("activity")) not in seen] + fresh
+            _touch(s, d)
+            db.flush()
+        return s
     _touch(s, d)
     db.flush()
     return s
@@ -210,14 +345,21 @@ def activate(db: Session, s: m.InitiationSession, user: m.User, portfolio_id=Non
                                acceptance_criteria=x.get("acceptance_criteria"), owner_name=P("manager"), source_tag=x.get("tag", "ai")))
     for r in d.get("risks", []):
         row = m.Risk(project_id=p.id, code=r["code"], scope_level=r["scope_level"], title=r["title"], description=r.get("description"),
-                     category=r.get("category"), probability=r["probability"], impact=r["impact"], score=r["score"], level=r["level"],
+                     category=(r.get("category_name") or r.get("category") or "")[:60], probability=r["probability"], impact=r["impact"], score=r["score"], level=r["level"],
                      owner_name=r.get("owner_name"), mitigation=r.get("mitigation"), contingency=r.get("contingency"), trigger=r.get("trigger"),
                      response_deadline=date.fromisoformat(r["response_deadline"]) if r.get("response_deadline") else None,
                      residual_probability=r.get("residual_probability"), residual_impact=r.get("residual_impact"),
-                     residual_score=r.get("residual_score"), phase_id=phase_id.get(r.get("phase")), source_tag=r.get("tag", "ai"))
+                     residual_score=r.get("residual_score"), phase_id=phase_id.get(r.get("phase")), source_tag=r.get("tag", "ai"),
+                     details={k: r.get(k) for k in ("root_cause", "event", "effect", "indicators", "impacts", "rationale", "strategy", "preventive", "corrective",
+                                                    "resources", "success_metrics", "financial", "residual", "escalate", "category_name", "subcategory",
+                                                    "treatment_start", "treatment_due", "by") if r.get(k) is not None} or None)
         row.activities = [db.get(m.Activity, act_id[k]) for k in r.get("related_activities", []) if k in act_id]
         if r.get("related_deliverable") in deliv_id:
             row.deliverables = [db.get(m.Deliverable, deliv_id[r["related_deliverable"]])]
+        due = date.fromisoformat(r["treatment_due"]) if r.get("treatment_due") else None
+        for kind, items in (("mitigation", (r.get("preventive") or []) + (r.get("corrective") or [])), ("contingency", [r["contingency"]] if r.get("contingency") and r.get("preventive") else [])):
+            for text in items:
+                row.responses.append(m.RiskResponse(type=kind, description=text, action_owner=r.get("action_owner") or r.get("owner_name"), target_date=due))
         db.add(row)
     for it in d["lists"].get("stakeholders", []):
         db.add(m.Stakeholder(project_id=p.id, name=it.get("name") or it["text"], role=it.get("role"), source_tag="extracted"))

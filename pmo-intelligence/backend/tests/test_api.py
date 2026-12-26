@@ -311,7 +311,9 @@ def test_initiation_wizard_end_to_end(client, auth):
     assert any(m["tag"] == "ai" for m in s["draft"]["milestones"]) and sum(m["tag"] == "extracted" for m in s["draft"]["milestones"]) == 4
     s = client.post(f"/api/initiation/{sid}/generate/risks", headers=h).json()
     risks = s["draft"]["risks"]
-    assert {"project", "phase", "deliverable", "work_package", "activity"} <= {r["scope_level"] for r in risks}
+    leafs = {a["key"] for a in s["draft"]["activities"] if not a.get("is_summary")}
+    assert leafs <= {k for r in risks for k in r["related_activities"]}                      # every activity carries at least one risk
+    assert s["draft"]["risk_analysis"]["coverage"]["uncovered"] == [] and all(set(r["impacts"]) == {"financial", "schedule", "operational", "compliance"} for r in risks)
     assert sum(r["tag"] == "extracted" for r in risks) == 2 and all(r["score"] == r["probability"] * r["impact"] for r in risks)
     s = client.post(f"/api/initiation/{sid}/generate/documents", headers=h).json()
     assert len(s["draft"]["documents"]) == 19
