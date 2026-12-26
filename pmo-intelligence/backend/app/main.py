@@ -106,4 +106,7 @@ if DIST.exists():
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
         f = DIST / path
-        return FileResponse(f if path and f.is_file() else DIST / "index.html")
+        if path and f.is_file():
+            return FileResponse(f)
+        # the page itself is never cached, so a browser always loads the version this server holds
+        return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-store"})

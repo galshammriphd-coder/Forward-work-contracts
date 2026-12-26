@@ -27,6 +27,7 @@ const MOD: Record<string, string> = { "/": "dashboard", "/tenders": "tenders", "
   "/governance": "governance", "/automation": "automation", "/reports": "reports", "/copilot": "copilot", "/lessons": "lessons", "/admin": "admin" };
 const warm = (to: string) => { const k = WARM[to]; if (k) load[k]().catch(() => {}); };
 export const APP_NAME = "AI-Powered PMO Platform";
+export const APP_VERSION = "1.5";   // shown on the sign-in page and under the menu, so it is clear which copy is running
 
 export const Mark = ({ size = 24 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
   <rect width="24" height="24" rx="5" fill="#0969da" /><path d="M6 8h8M6 12h12M6 16h5" stroke="#fff" strokeWidth="2" strokeLinecap="round" /></svg>;
@@ -54,6 +55,7 @@ function Login() {
     <div className="login-box"><b className="small">{T("حسابات تجريبية (بيانات وهمية)", "Demo accounts (fictional data)")}</b>
       <div className="row">{demo.map(([k, a, e]) => <button type="button" key={k} className="btn sm" onClick={() => submit({ email: `${k}@pmo.local`, password: "Pmo@2026!", code: "" })}>{T(a, e)}</button>)}</div>
       <span className="small muted">{T("كلمة المرور:", "Password:")} <bdi>Pmo@2026!</bdi></span></div>
+    <p className="small muted" style={{ textAlign: "center", margin: 0 }}>{T("الإصدار", "Version")} <bdi>{APP_VERSION}</bdi> · {T("يتضمن: تحليل العروض، مراجعة الميثاق، مصفوفة المخاطر", "includes: bid analysis, charter review, risk matrix")}</p>
   </div></div>;
 }
 
@@ -143,6 +145,7 @@ export default function App() {
     <nav className={`rail ${open ? "open" : ""}`} aria-label={T("القائمة الرئيسية", "Main menu")}>
       <Link to="/" className="brand" style={{ color: "inherit", textDecoration: "none" }}><Mark /><div><b>{APP_NAME}</b></div></Link>
       <div className="nav">{nav.map(([k, title, items]) => <div key={k}><h5>{T(...title)}</h5>{items.filter(i => i[4] !== false && mod(MOD[i[0]])).map(([to, a, e, I]) => <NavLink key={to} to={to} end={to === "/"} onPointerEnter={() => warm(to)} onFocus={() => warm(to)} title={T(a, e)}><I /><span>{T(a, e)}</span></NavLink>)}</div>)}</div>
+      <div className="small muted" style={{ padding: "8px 16px", textAlign: "center" }}>{T("الإصدار", "Version")} <bdi>{APP_VERSION}</bdi></div>
     </nav>
     <div className="main">
       <header className="top no-print"><a href="#content" className="btn ghost sm" style={{ position: "absolute", insetInlineStart: -9999 }} onFocus={e => (e.currentTarget.style.insetInlineStart = "8px")} onBlur={e => (e.currentTarget.style.insetInlineStart = "-9999px")}>{T("انتقل إلى المحتوى", "Skip to content")}</a>

@@ -54,13 +54,26 @@ if errorlevel 1 (
 
 echo.
 echo [4/4] Starting the server...
+rem An older copy of the platform may still be running and holding port 8000. The browser would then show
+rem that old copy. Find the first free port instead and say so.
+set "PORT="
+for /f %%p in ('.venv\Scripts\python.exe -m app.freeport') do set "PORT=%%p"
+if not defined PORT set "PORT=8000"
+if not "%PORT%"=="8000" (
+  echo.
+  echo  ************************************************************
+  echo   NOTE: port 8000 is in use - an OLDER copy of the platform
+  echo   is probably still running in another window. Close that
+  echo   window to stop it. This copy starts on port %PORT% instead.
+  echo  ************************************************************
+)
 echo.
-echo    Open:     http://localhost:8000
-echo    Sign in:  director@pmo.local   /   Pmo@2026!
+echo    Open:     http://localhost:%PORT%
+echo    Sign in:  admin@pmo.local   /   Pmo@2026!
 echo    Stop:     press Ctrl+C in this window
 echo.
-start "" /b cmd /c "timeout /t 6 /nobreak >nul & start http://localhost:8000"
-".venv\Scripts\python.exe" -m uvicorn app.main:app --port 8000
+start "" /b cmd /c "timeout /t 6 /nobreak >nul & start http://localhost:%PORT%"
+".venv\Scripts\python.exe" -m uvicorn app.main:app --port %PORT%
 echo.
 echo  The server stopped. If this was unexpected, the message above explains why.
 pause
