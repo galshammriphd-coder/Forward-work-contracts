@@ -140,8 +140,10 @@ def test_changing_the_plan_raises_proposals_that_wait_for_approval(client):
         client.post(f"/api/initiation/{sid}/approve", headers=h, json={"section": sec})
     out = client.post(f"/api/initiation/{sid}/activate", headers=h, json={})
     assert out.status_code == 200, out.text
-    pr = client.get(f"/api/projects/{out.json()['project_id']}/risks", headers=h)
-    assert pr.status_code == 200 and len(pr.json()) >= 10
+    pr = client.get(f"/api/r/risks?project_id={out.json()['project_id']}", headers=h)
+    assert pr.status_code == 200 and len(pr.json()) == len(s["draft"]["risks"])
+    kept = next(r for r in pr.json() if (r.get("details") or {}).get("root_cause"))
+    assert set(kept["details"]["impacts"]) == {"financial", "schedule", "operational", "compliance"} and kept["details"]["residual"]
 
 
 def test_model_review_and_drafting_are_checked(client):
