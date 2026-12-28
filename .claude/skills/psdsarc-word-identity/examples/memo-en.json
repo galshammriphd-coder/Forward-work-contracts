@@ -1,0 +1,2 @@
+{"kind":"memo","lang":"en","title":"Sample internal memo","to":"[Department]","from":"[Department]","date":"[Date]","classification":"[Classification]",
+"blocks":["Placeholder text showing the English layout. The identity mirrors: the logo and leading edges move to the left.",{"type":"h2","text":"Requested actions"},{"type":"numbered","items":["Review the attached draft.","Send comments to the author."]},{"type":"callout","title":"Deadline","text":"[Date]"}]}

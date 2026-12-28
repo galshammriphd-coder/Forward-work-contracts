@@ -1,0 +1,44 @@
+{
+  "name_ar": "مركز الأمير سلطان للدراسات والبحوث الدفاعية",
+  "name_en": "Prince Sultan Defense Studies & Research Center",
+  "website": "psdsarc.gov.sa",
+  "colors_source": "Sampled from the official logo on psdsarc.gov.sa (2026-12-28). primary, link and muted are darkened from the logo slate and blue so text stays readable; tint and line are lightened slate.",
+  "colors": {
+    "primary": "34424F",
+    "accent": "00AABE",
+    "accent_text": "00707E",
+    "slate": "6D7D8E",
+    "blue": "007DBE",
+    "green": "4DB649",
+    "lime": "D1DF28",
+    "grey": "B6B8BA",
+    "grey_light": "D1D3D4",
+    "ink": "262F38",
+    "muted": "5C6B7A",
+    "tint": "F0F3F5",
+    "line": "CBD2D8",
+    "on_primary": "FFFFFF"
+  },
+  "fonts": {
+    "ar": "IBM Plex Sans Arabic",
+    "en": "IBM Plex Sans Arabic",
+    "embed": {
+      "Regular": "fonts/IBMPlexSansArabic-Regular.ttf",
+      "Bold": "fonts/IBMPlexSansArabic-Bold.ttf"
+    }
+  },
+  "logo": {
+    "color": "logo.png"
+  },
+  "page": {
+    "margin_top_cm": 3.4,
+    "margin_bottom_cm": 2.4,
+    "margin_side_cm": 2.4,
+    "header_cm": 1.0,
+    "footer_cm": 0.9
+  },
+  "cover_art": {
+    "ar": "cover-ar.png",
+    "en": "cover-en.png"
+  }
+}
